@@ -1,1 +1,0 @@
-{ "permissions": { "allow": ["Read", "Glob", "Grep", "Edit(/${OUT_DIR}/**)", "WebSearch", "WebFetch", "Agent"], "deny": ["Edit(/${TAG_PATH}/**)"] } }

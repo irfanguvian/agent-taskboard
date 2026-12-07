@@ -21,3 +21,6 @@ docs/verdicts/
 docs/LESSONS.md
 *.generated.plist
 .learning/
+target/
+crates/tb/web/dist/
+!Cargo.lock
