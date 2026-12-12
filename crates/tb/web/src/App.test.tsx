@@ -112,7 +112,7 @@ afterEach(() => {
 });
 
 describe("board", () => {
-  it("U1 R3: six columns in order and each card sits in its phase column", async () => {
+  it("U1 R3: five columns in order, done sessions off the board, each card in its phase column", async () => {
     render(<App />);
     const columns = await screen.findAllByTestId(/^column-/);
     expect(columns.map((c) => c.dataset.testid)).toEqual([
@@ -121,11 +121,10 @@ describe("board", () => {
       "column-working",
       "column-reviewing",
       "column-final",
-      "column-done",
     ]);
     expect(within(screen.getByTestId("column-backlog")).getByRole("heading")).toHaveTextContent("Backlog");
-    expect(within(screen.getByTestId("column-done")).getByRole("heading")).toHaveTextContent("Done");
     await waitFor(() => expect(within(screen.getByTestId("column-planning")).getByTestId("card-1")).toBeInTheDocument());
+    expect(screen.queryByTestId("card-4")).toBeNull();
     expect(within(screen.getByTestId("column-backlog")).getByTestId("card-2")).toHaveTextContent("Queued");
     expect(within(screen.getByTestId("column-working")).getByTestId("card-3")).toHaveTextContent("API part");
     expect(within(screen.getByTestId("column-planning")).getByTestId("card-1")).not.toHaveTextContent("Queued");
@@ -201,24 +200,6 @@ describe("groups and history", () => {
     const row = await screen.findByTestId("history-4");
     expect(row).toHaveTextContent("Old task");
     expect(within(row).getByTestId("copy-resume")).toHaveTextContent(resumeOld);
-  });
-});
-
-describe("first mate", () => {
-  it("U8 R5: the First mate button starts it and opens its detail", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByTestId("card-1");
-    await user.click(screen.getByRole("button", { name: "First mate" }));
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining("/api/firstmate"),
-        expect.objectContaining({ method: "POST" }),
-      ),
-    );
-    const detail = await screen.findByTestId("detail");
-    await waitFor(() => expect(within(detail).getByText("First mate")).toBeInTheDocument());
-    expect(within(detail).getByTestId("terminal")).toHaveTextContent("terminal 5");
   });
 });
 

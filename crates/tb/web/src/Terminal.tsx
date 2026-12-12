@@ -3,8 +3,15 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
-export default function Terminal({ sessionId }: { sessionId: number }) {
+type TerminalProps = { sessionId: number; pane?: undefined } | { pane: string; sessionId?: undefined };
+
+function getTerminalPath({ sessionId, pane }: TerminalProps): string {
+  return pane === undefined ? `/api/sessions/${sessionId}/terminal` : `/api/herdr/terminal?pane=${encodeURIComponent(pane)}`;
+}
+
+export default function Terminal(props: TerminalProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const terminalPath = getTerminalPath(props);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -22,59 +29,78 @@ export default function Terminal({ sessionId }: { sessionId: number }) {
     term.open(host);
 
     const protocol = location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(`${protocol}://${location.host}/api/sessions/${sessionId}/terminal`);
-    socket.binaryType = "arraybuffer";
+    let socket: WebSocket | null = null;
     const encoder = new TextEncoder();
 
+    let sentSize = "";
+
+    function isHidden() {
+      return host === null || host.clientWidth === 0 || host.clientHeight === 0;
+    }
+
     function sendSize() {
-      if (socket.readyState === WebSocket.OPEN) {
+      const size = `${term.cols}x${term.rows}`;
+      if (socket?.readyState === WebSocket.OPEN && !isHidden() && size !== sentSize) {
+        sentSize = size;
         socket.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
       }
     }
 
     function fitToHost() {
+      if (isHidden()) return;
       try {
         fit.fit();
       } catch {
         return;
       }
+      sendSize();
     }
 
-    socket.onopen = () => {
+    function connect(): WebSocket {
+      const opened = new WebSocket(`${protocol}://${location.host}${terminalPath}`);
+      opened.binaryType = "arraybuffer";
+      opened.onopen = fitToHost;
+      opened.onmessage = (message) => {
+        term.write(typeof message.data === "string" ? message.data : new Uint8Array(message.data));
+      };
+      opened.onclose = () => {
+        term.write("\r\n[terminal disconnected]\r\n");
+      };
+      return opened;
+    }
+
+    function showTerminal() {
+      if (isHidden()) return;
+      socket ??= connect();
       fitToHost();
-      sendSize();
-    };
-    socket.onmessage = (message) => {
-      term.write(typeof message.data === "string" ? message.data : new Uint8Array(message.data));
-    };
-    socket.onclose = () => {
-      term.write("\r\n[terminal disconnected]\r\n");
-    };
+    }
 
     const typed = term.onData((text) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(text));
+      if (socket?.readyState === WebSocket.OPEN) socket.send(encoder.encode(text));
     });
     const typedBinary = term.onBinary((text) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(Uint8Array.from(text, (char) => char.charCodeAt(0)));
+      if (socket?.readyState === WebSocket.OPEN) socket.send(Uint8Array.from(text, (char) => char.charCodeAt(0)));
     });
     const resized = term.onResize(sendSize);
 
-    const observer = new ResizeObserver(fitToHost);
+    const observer = new ResizeObserver(showTerminal);
     observer.observe(host);
-    fitToHost();
+    showTerminal();
 
     return () => {
       observer.disconnect();
       typed.dispose();
       typedBinary.dispose();
       resized.dispose();
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.close();
+      if (socket !== null) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.close();
+      }
       term.dispose();
     };
-  }, [sessionId]);
+  }, [terminalPath]);
 
   return <div className="terminal-host" ref={hostRef} />;
 }

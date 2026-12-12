@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::activity;
 use serde_json::{Value, json};
 
 const SCHEMA: &str = "
@@ -44,7 +47,18 @@ CREATE TABLE IF NOT EXISTS sessions (
   first_mate INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   started_at INTEGER,
-  ended_at INTEGER
+  ended_at INTEGER,
+  stopped INTEGER NOT NULL DEFAULT 0,
+  closed INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 0,
+  last_screen TEXT,
+  ram_mb INTEGER,
+  ram_peak_mb INTEGER,
+  eta_at INTEGER,
+  stop_phase TEXT,
+  pending_message TEXT,
+  orchestrator INTEGER NOT NULL DEFAULT 0,
+  parent_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS sessions_by_pane ON sessions(pane_id);
 CREATE TABLE IF NOT EXISTS claude_ids (
@@ -70,7 +84,79 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT NOT NULL DEFAULT '',
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  due TEXT,
+  session_id INTEGER REFERENCES sessions(id),
+  created_at INTEGER NOT NULL,
+  cleared_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS updates (
+  id INTEGER PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id),
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS updates_by_session ON updates(session_id);
+CREATE TABLE IF NOT EXISTS pane_titles (
+  pane TEXT PRIMARY KEY,
+  terminal TEXT NOT NULL,
+  title TEXT NOT NULL
+);
 ";
+
+const ADDED_SESSION_COLUMNS: [(&str, &str); 19] = [
+    ("paused_at", "INTEGER"),
+    ("pause_note", "TEXT"),
+    ("reopened", "INTEGER NOT NULL DEFAULT 0"),
+    ("stopped", "INTEGER NOT NULL DEFAULT 0"),
+    ("closed", "INTEGER NOT NULL DEFAULT 0"),
+    ("priority", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_screen", "TEXT"),
+    ("ram_mb", "INTEGER"),
+    ("ram_peak_mb", "INTEGER"),
+    ("eta_at", "INTEGER"),
+    ("stop_phase", "TEXT"),
+    ("pending_message", "TEXT"),
+    ("orchestrator", "INTEGER NOT NULL DEFAULT 0"),
+    ("parent_id", "INTEGER"),
+    ("scratch", "INTEGER NOT NULL DEFAULT 0"),
+    ("active_at", "INTEGER"),
+    ("activity", "TEXT"),
+    ("activity_at", "INTEGER"),
+    ("background", "TEXT"),
+];
+
+const FOLD_OLD_WORKERS_SQL: &str = "UPDATE sessions SET parent_id = (SELECT MAX(id) FROM sessions WHERE first_mate = 1) WHERE job_id IS NOT NULL AND first_mate = 0 AND parent_id IS NULL";
+
+const MERGE_SAME_NAME_GROUPS_SQL: &str = "
+CREATE TEMP TABLE group_keepers AS
+  SELECT own.id AS id, MIN(other.id) AS keep
+  FROM groups AS own JOIN groups AS other ON other.name = own.name COLLATE NOCASE
+  GROUP BY own.id HAVING MIN(other.id) < own.id;
+UPDATE folders SET group_id = (SELECT keep FROM group_keepers WHERE group_keepers.id = folders.group_id)
+  WHERE group_id IN (SELECT id FROM group_keepers);
+UPDATE sessions SET group_id = (SELECT keep FROM group_keepers WHERE group_keepers.id = sessions.group_id)
+  WHERE group_id IN (SELECT id FROM group_keepers);
+DELETE FROM groups WHERE id IN (SELECT id FROM group_keepers);
+DROP TABLE group_keepers;
+CREATE UNIQUE INDEX IF NOT EXISTS groups_by_name ON groups(name COLLATE NOCASE);
+";
+
+const ADDED_OTHER_COLUMNS: [(&str, &str, &str); 3] = [
+    ("pages", "tries", "INTEGER NOT NULL DEFAULT 0"),
+    ("pages", "verdict", "INTEGER NOT NULL DEFAULT 0"),
+    ("updates", "author", "TEXT NOT NULL DEFAULT 'mate'"),
+];
+
+pub const RUNNING_SQL: &str = "started_at IS NOT NULL AND phase NOT IN ('backlog', 'done')";
+pub const QUEUED_SQL: &str = "phase = 'backlog' AND stopped = 0";
+const RUN_SAMPLE: i64 = 20;
+const MIN_PEAKS_FOR_ESTIMATE: usize = 3;
+const DEFAULT_RAM_ESTIMATE_MB: i64 = 900;
+
+pub const UP_NEXT_AUTHOR: &str = "next";
 
 pub const PHASES: [&str; 6] = [
     "backlog",
@@ -96,15 +182,36 @@ pub fn open(path: &Path) -> anyhow::Result<Connection> {
             "ALTER TABLE sessions ADD COLUMN first_mate INTEGER NOT NULL DEFAULT 0",
         )?;
     }
-    let has_tries: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('pages') WHERE name = 'tries'",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_tries == 0 {
-        connection
-            .execute_batch("ALTER TABLE pages ADD COLUMN tries INTEGER NOT NULL DEFAULT 0")?;
+    for (table, name, definition) in ADDED_OTHER_COLUMNS {
+        let present: i64 = connection.query_row(
+            &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+            params![name],
+            |row| row.get(0),
+        )?;
+        if present == 0 {
+            connection.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {name} {definition}"
+            ))?;
+        }
     }
+    for (name, definition) in ADDED_SESSION_COLUMNS {
+        let present: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?1",
+            params![name],
+            |row| row.get(0),
+        )?;
+        if present == 0 {
+            connection.execute_batch(&format!(
+                "ALTER TABLE sessions ADD COLUMN {name} {definition}"
+            ))?;
+            if name == "parent_id" {
+                connection.execute_batch(FOLD_OLD_WORKERS_SQL)?;
+            }
+        }
+    }
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute_batch(MERGE_SAME_NAME_GROUPS_SQL)?;
+    transaction.commit()?;
     Ok(connection)
 }
 
@@ -131,9 +238,27 @@ pub struct SessionRow {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
+    pub stopped: bool,
+    pub closed: bool,
+    pub priority: i64,
+    pub last_screen: Option<String>,
+    pub ram_mb: Option<i64>,
+    pub ram_peak_mb: Option<i64>,
+    pub eta_at: Option<i64>,
+    pub stop_phase: Option<String>,
+    pub pending_message: Option<String>,
+    pub orchestrator: bool,
+    pub parent_id: Option<i64>,
+    pub scratch: bool,
+    pub activity: Option<String>,
+    pub activity_at: Option<i64>,
+    pub background: Option<String>,
+    pub paused_at: Option<i64>,
+    pub pause_note: Option<String>,
+    pub reopened: bool,
 }
 
-pub const SESSION_COLUMNS: &str = "id, title, repo, group_id, job_id, prompt, scope, goal, done_check, phase, state, waiting_source, error, branch, worktree, workspace_id, pane_id, agent_name, created_at, started_at, ended_at, first_mate";
+pub const SESSION_COLUMNS: &str = "id, title, repo, group_id, job_id, prompt, scope, goal, done_check, phase, state, waiting_source, error, branch, worktree, workspace_id, pane_id, agent_name, created_at, started_at, ended_at, first_mate, stopped, closed, priority, last_screen, ram_mb, ram_peak_mb, eta_at, stop_phase, pending_message, orchestrator, parent_id, scratch, activity, activity_at, background, paused_at, pause_note, reopened";
 
 impl SessionRow {
     pub fn from_row(row: &Row) -> rusqlite::Result<SessionRow> {
@@ -160,15 +285,33 @@ impl SessionRow {
             started_at: row.get(19)?,
             ended_at: row.get(20)?,
             first_mate: row.get::<_, i64>(21)? != 0,
+            stopped: row.get::<_, i64>(22)? != 0,
+            closed: row.get::<_, i64>(23)? != 0,
+            priority: row.get(24)?,
+            last_screen: row.get(25)?,
+            ram_mb: row.get(26)?,
+            ram_peak_mb: row.get(27)?,
+            eta_at: row.get(28)?,
+            stop_phase: row.get(29)?,
+            pending_message: row.get(30)?,
+            orchestrator: row.get::<_, i64>(31)? != 0,
+            parent_id: row.get(32)?,
+            scratch: row.get::<_, i64>(33)? != 0,
+            activity: row.get(34)?,
+            activity_at: row.get(35)?,
+            background: row.get(36)?,
+            paused_at: row.get(37)?,
+            pause_note: row.get(38)?,
+            reopened: row.get::<_, i64>(39)? != 0,
         })
     }
 
     pub fn queued(&self) -> bool {
-        self.started_at.is_none() && self.phase == "backlog"
+        self.phase == "backlog" && !self.stopped
     }
 
     pub fn running(&self) -> bool {
-        self.started_at.is_some() && self.phase != "done"
+        self.started_at.is_some() && self.phase != "done" && self.phase != "backlog"
     }
 }
 
@@ -196,11 +339,35 @@ pub fn sessions_where(
 pub fn session_by_pane(connection: &Connection, pane: &str) -> anyhow::Result<Option<SessionRow>> {
     Ok(sessions_where(
         connection,
-        "WHERE pane_id = ?1 AND phase != 'done' ORDER BY id DESC LIMIT 1",
+        "WHERE pane_id = ?1 AND phase != 'done' AND closed = 0 ORDER BY id DESC LIMIT 1",
         &[&pane],
     )?
     .into_iter()
     .next())
+}
+
+pub fn waiting_is_shown(connection: &Connection, id: i64) -> anyhow::Result<bool> {
+    Ok(connection.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND {})",
+            activity::WAITING_SHOWN_SQL
+        ),
+        params![id],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn parent_of_busy_worker(connection: &Connection, id: i64) -> anyhow::Result<Option<i64>> {
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT parent_id FROM sessions WHERE id = ?1 AND parent_id IS NOT NULL AND {}",
+                activity::BUSY_WORKER_SQL
+            ),
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 pub fn claude_ids(connection: &Connection, session_id: i64) -> anyhow::Result<Vec<String>> {
@@ -212,7 +379,7 @@ pub fn claude_ids(connection: &Connection, session_id: i64) -> anyhow::Result<Ve
 
 pub fn pages_json(connection: &Connection, session_id: i64) -> anyhow::Result<Vec<Value>> {
     let mut statement = connection.prepare(
-        "SELECT id, path, state, touched_at FROM pages WHERE session_id = ?1 ORDER BY id",
+        "SELECT id, path, state, touched_at, verdict FROM pages WHERE session_id = ?1 ORDER BY id",
     )?;
     let rows = statement.query_map(params![session_id], |row| {
         Ok(json!({
@@ -220,6 +387,7 @@ pub fn pages_json(connection: &Connection, session_id: i64) -> anyhow::Result<Ve
             "path": row.get::<_, String>(1)?,
             "state": row.get::<_, String>(2)?,
             "touched_at": row.get::<_, i64>(3)?,
+            "verdict": row.get::<_, i64>(4)? != 0,
         }))
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -237,7 +405,155 @@ pub fn shell_quote(text: &str) -> String {
     }
 }
 
+pub struct RunStats {
+    pub median_run_secs: Option<i64>,
+    pub ram_estimate_mb: i64,
+}
+
+fn median(mut values: Vec<i64>) -> Option<i64> {
+    values.sort_unstable();
+    let middle = values.len() / 2;
+    match values.len() {
+        0 => None,
+        length if length % 2 == 1 => Some(values[middle]),
+        _ => Some((values[middle - 1] + values[middle]).div_euclid(2)),
+    }
+}
+
+fn last_finished_values(connection: &Connection, column: &str) -> anyhow::Result<Vec<i64>> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {column} FROM sessions WHERE phase = 'done' AND first_mate = 0 AND started_at IS NOT NULL AND ended_at IS NOT NULL AND {column} IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT ?1"
+    ))?;
+    let rows = statement.query_map(params![RUN_SAMPLE], |row| row.get::<_, i64>(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn run_stats(connection: &Connection) -> anyhow::Result<RunStats> {
+    let peaks = last_finished_values(connection, "ram_peak_mb")?;
+    let ram_estimate_mb = if peaks.len() < MIN_PEAKS_FOR_ESTIMATE {
+        DEFAULT_RAM_ESTIMATE_MB
+    } else {
+        median(peaks).unwrap_or(DEFAULT_RAM_ESTIMATE_MB)
+    };
+    Ok(RunStats {
+        median_run_secs: median(last_finished_values(connection, "(ended_at - started_at)")?),
+        ram_estimate_mb,
+    })
+}
+
 pub fn session_json(connection: &Connection, row: &SessionRow) -> anyhow::Result<Value> {
+    session_json_with(connection, row, &run_stats(connection)?)
+}
+
+fn eta_json(row: &SessionRow, stats: &RunStats) -> Value {
+    if row.phase == "done" || row.first_mate {
+        return Value::Null;
+    }
+    if let Some(at) = row.eta_at {
+        return json!({"at": at, "guess": false});
+    }
+    match (row.running(), row.started_at, stats.median_run_secs) {
+        (true, Some(started), Some(run)) => json!({"at": started + run, "guess": true}),
+        _ => Value::Null,
+    }
+}
+
+pub fn session_json_with(
+    connection: &Connection,
+    row: &SessionRow,
+    stats: &RunStats,
+) -> anyhow::Result<Value> {
+    Ok(sessions_json(connection, std::slice::from_ref(row), stats)?
+        .pop()
+        .unwrap_or(Value::Null))
+}
+
+struct Family {
+    parents: HashMap<i64, Value>,
+    workers: HashMap<i64, Vec<Value>>,
+    waiting_since: HashMap<i64, Option<i64>>,
+    up_next: HashMap<i64, Value>,
+}
+
+fn family_of(connection: &Connection, rows: &[SessionRow]) -> anyhow::Result<Family> {
+    let ids = json!(rows.iter().map(|row| row.id).collect::<Vec<_>>()).to_string();
+    let parent_ids = json!(
+        rows.iter()
+            .filter_map(|row| row.parent_id)
+            .collect::<Vec<_>>()
+    )
+    .to_string();
+    let mut statement = connection
+        .prepare("SELECT id, title FROM sessions WHERE id IN (SELECT value FROM json_each(?1))")?;
+    let parents = statement
+        .query_map(params![parent_ids], |row| {
+            let id: i64 = row.get(0)?;
+            Ok((id, json!({"id": id, "title": row.get::<_, String>(1)?})))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    let waiting_shown = activity::WAITING_SHOWN_SQL;
+    let mut statement = connection.prepare(&format!(
+        "SELECT parent_id, id, title, phase, state, stopped, ({waiting_shown}), group_id, background, paused_at IS NOT NULL FROM sessions WHERE parent_id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+    ))?;
+    let mut workers: HashMap<i64, Vec<Value>> = HashMap::new();
+    for worker in statement.query_map(params![ids], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            json!({
+                "id": row.get::<_, i64>(1)?,
+                "title": row.get::<_, String>(2)?,
+                "phase": row.get::<_, String>(3)?,
+                "state": activity::state_shown(row.get::<_, Option<String>>(4)?.as_deref(), row.get::<_, Option<String>>(8)?.as_deref()),
+                "stopped": row.get::<_, i64>(5)? != 0,
+                "paused": row.get::<_, bool>(9)?,
+                "waiting": row.get::<_, bool>(6)?,
+                "group_id": row.get::<_, Option<i64>>(7)?,
+            }),
+        ))
+    })? {
+        let (parent_id, value) = worker?;
+        workers.entry(parent_id).or_default().push(value);
+    }
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, (SELECT MAX(at) FROM events WHERE session_id = sessions.id AND kind = 'waiting') FROM sessions WHERE id IN (SELECT value FROM json_each(?1)) AND {waiting_shown}",
+    ))?;
+    let waiting_since = statement
+        .query_map(params![ids], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    let mut statement = connection.prepare(
+        "SELECT session_id, text FROM updates WHERE author = ?2 AND session_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let up_next = statement
+        .query_map(params![ids, UP_NEXT_AUTHOR], |row| {
+            let items = serde_json::from_str(&row.get::<_, String>(1)?).unwrap_or_default();
+            Ok((row.get(0)?, items))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    Ok(Family {
+        parents,
+        workers,
+        waiting_since,
+        up_next,
+    })
+}
+
+pub fn sessions_json(
+    connection: &Connection,
+    rows: &[SessionRow],
+    stats: &RunStats,
+) -> anyhow::Result<Vec<Value>> {
+    let family = family_of(connection, rows)?;
+    rows.iter()
+        .map(|row| session_json_in(connection, row, stats, &family))
+        .collect()
+}
+
+fn session_json_in(
+    connection: &Connection,
+    row: &SessionRow,
+    stats: &RunStats,
+    family: &Family,
+) -> anyhow::Result<Value> {
     let ids = claude_ids(connection, row.id)?;
     let current = ids.last().cloned();
     let focus = row
@@ -264,9 +580,12 @@ pub fn session_json(connection: &Connection, row: &SessionRow) -> anyhow::Result
         "done_check": row.done_check,
         "phase": row.phase,
         "queued": row.queued(),
-        "state": row.state,
-        "waiting": row.waiting_source.is_some(),
+        "state": activity::state_shown(row.state.as_deref(), row.background.as_deref()),
+        "waiting": family.waiting_since.contains_key(&row.id),
+        "waiting_since": family.waiting_since.get(&row.id),
         "waiting_source": row.waiting_source,
+        "background": activity::shown_background(row.background.as_deref(), row.state.as_deref()),
+        "activity": row.activity.as_ref().map(|text| json!({"text": text, "at": row.activity_at})),
         "error": row.error,
         "branch": row.branch,
         "worktree": row.worktree,
@@ -281,6 +600,29 @@ pub fn session_json(connection: &Connection, row: &SessionRow) -> anyhow::Result
         "created_at": row.created_at,
         "started_at": row.started_at,
         "ended_at": row.ended_at,
+        "stopped": row.stopped,
+        "paused": row.paused_at.is_some(),
+        "paused_at": row.paused_at,
+        "pause_note": row.pause_note,
+        "paused_phase": row.paused_at.and(row.stop_phase.as_deref()),
+        "closed": row.closed,
+        "priority": row.priority,
+        "last_screen": row.last_screen,
+        "ram_mb": row.ram_mb,
+        "ram_peak_mb": row.ram_peak_mb,
+        "ram_estimate_mb": if row.queued() && row.started_at.is_none() {
+            json!(stats.ram_estimate_mb)
+        } else {
+            Value::Null
+        },
+        "eta": eta_json(row, stats),
+        "orchestrator": row.orchestrator,
+        "parent": row
+            .parent_id
+            .and_then(|id| family.parents.get(&id).cloned())
+            .unwrap_or(Value::Null),
+        "workers": family.workers.get(&row.id).cloned().unwrap_or_default(),
+        "up_next": family.up_next.get(&row.id).cloned().unwrap_or_else(|| json!([])),
     }))
 }
 
@@ -323,8 +665,12 @@ pub fn group_json(connection: &Connection, id: i64) -> anyhow::Result<Option<Val
         "id": id,
         "name": name,
         "folders": folders,
-        "running": count("started_at IS NOT NULL AND phase != 'done'")?,
-        "queued": count("started_at IS NULL AND phase = 'backlog'")?,
-        "waiting": count("waiting_source IS NOT NULL AND phase != 'done'")?,
+        "running": count(RUNNING_SQL)?,
+        "queued": count(QUEUED_SQL)?,
+        "waiting": count(activity::WAITING_SHOWN_SQL)?,
+        "task_sessions": count("first_mate = 0")?,
+        "open_tickets": count("phase != 'done'")?,
+        "finished_tickets": count("phase = 'done'")?,
+        "mate_sessions": count("first_mate = 1")?,
     })))
 }

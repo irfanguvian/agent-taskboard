@@ -27,6 +27,13 @@ const ICON_PATHS = {
       <path d="m21.9 2.1-11 11" />
     </>
   ),
+  search: (
+    <>
+      <path d="m21 21-4.3-4.3" />
+      <circle cx="11" cy="11" r="8" />
+    </>
+  ),
+  message: <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />,
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

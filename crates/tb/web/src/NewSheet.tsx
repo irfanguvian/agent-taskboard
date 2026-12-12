@@ -1,50 +1,46 @@
-import { FormEvent, KeyboardEvent, useState } from "react";
+import { FormEvent, useState } from "react";
+import Sheet from "./Sheet";
+import FolderField from "./FolderField";
+import SlashField from "./SlashField";
 import { NewSession, sendRequest } from "./api";
 
-interface NewSessionSheetProps {
-  folders: string[];
+interface NewSheetProps {
   onClose: () => void;
   onCreated: () => void;
 }
 
-export default function NewSessionSheet({ folders, onClose, onCreated }: NewSessionSheetProps) {
+export default function NewSheet({ onClose, onCreated }: NewSheetProps) {
   const [draft, setDraft] = useState<NewSession>({ title: "", repo: "", prompt: "" });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const isComplete = draft.title.trim() !== "" && draft.repo.trim() !== "" && draft.prompt.trim() !== "";
+  const isComplete = draft.title.trim() !== "" && draft.prompt.trim() !== "";
 
-  async function createSession(event: FormEvent) {
+  async function submitDraft(event: FormEvent) {
     event.preventDefault();
     if (!isComplete) return;
     setBusy(true);
+    const repo = draft.repo.trim();
     const error = await sendRequest("/api/sessions", "POST", {
       title: draft.title.trim(),
-      repo: draft.repo.trim(),
+      ...(repo === "" ? {} : { repo }),
       prompt: draft.prompt,
+      orchestrator: true,
     });
     setBusy(false);
     setFailure(error);
     if (error === null) onCreated();
   }
 
-  function closeOnEscape(event: KeyboardEvent) {
-    if (event.key === "Escape") onClose();
-  }
-
   return (
-    <div
-      className="scrim open"
-      onKeyDown={closeOnEscape}
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <form className="sheet" role="dialog" aria-modal="true" aria-labelledby="new-session-title" onSubmit={createSession}>
-        <h2 className="sheet-title" id="new-session-title">
-          New session
+    <Sheet labelledBy="new-title" onClose={onClose}>
+      <form className="sheet-form" onSubmit={submitDraft}>
+        <h2 className="sheet-title" id="new-title">
+          New
         </h2>
         <div className="field">
-          <label htmlFor="new-title">Title</label>
+          <label htmlFor="new-title-field">Title</label>
           <input
-            id="new-title"
+            id="new-title-field"
             autoFocus
             value={draft.title}
             onChange={(event) => setDraft({ ...draft, title: event.target.value })}
@@ -52,26 +48,18 @@ export default function NewSessionSheet({ folders, onClose, onCreated }: NewSess
         </div>
         <div className="field">
           <label htmlFor="new-repo">Repo folder</label>
-          <input
-            id="new-repo"
-            list="known-folders"
-            placeholder="/path/to/repo"
-            value={draft.repo}
-            onChange={(event) => setDraft({ ...draft, repo: event.target.value })}
-          />
-          <datalist id="known-folders">
-            {folders.map((folder) => (
-              <option key={folder} value={folder} />
-            ))}
-          </datalist>
+          <FolderField id="new-repo" value={draft.repo} onValueChange={(repo) => setDraft((current) => ({ ...current, repo }))} />
         </div>
         <div className="field">
           <label htmlFor="new-prompt">Prompt</label>
-          <textarea
+          <SlashField
             id="new-prompt"
+            isMultiline
             rows={6}
+            repo={draft.repo}
+            placeholder="Type / for skills"
             value={draft.prompt}
-            onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+            onValueChange={(prompt) => setDraft((current) => ({ ...current, prompt }))}
           />
         </div>
         {failure !== null && (
@@ -88,6 +76,6 @@ export default function NewSessionSheet({ folders, onClose, onCreated }: NewSess
           </button>
         </div>
       </form>
-    </div>
+    </Sheet>
   );
 }

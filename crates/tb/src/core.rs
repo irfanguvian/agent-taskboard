@@ -5,16 +5,56 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::App;
-use crate::herdr::{AgentState, StartOutcome};
+use crate::herdr::{AgentInfo, AgentState, Herdr, PromptOutcome, StartOutcome};
 use crate::store::{self, SESSION_PHASES, SessionRow};
 
+const START_SETTLE_SECS: i64 = 60;
+const IDLE_FINAL_SQL: &str = "SELECT s.id, COALESCE(s.state, '') = 'working', s.pane_id FROM sessions s WHERE s.phase = 'final' AND s.first_mate = 0 AND s.stopped = 0 AND s.closed = 0 AND MAX(COALESCE(s.active_at, 0), COALESCE(s.started_at, 0), COALESCE((SELECT MAX(at) FROM events WHERE session_id = s.id), 0), COALESCE((SELECT MAX(touched_at) FROM pages WHERE session_id = s.id), 0)) <= ?1 AND NOT EXISTS (SELECT 1 FROM sessions w WHERE w.parent_id = s.id AND w.phase NOT IN ('final', 'done')) ORDER BY s.id";
+
+fn accept_trust_dialog(herdr: &dyn Herdr, name: &str, pane: &str) -> anyhow::Result<()> {
+    herdr.send_keys(pane, &["down".to_string(), "enter".to_string()])?;
+    herdr.agent_wait_idle(name)
+}
+
+fn send_first_prompt(herdr: &dyn Herdr, name: &str, pane: &str, text: &str) -> anyhow::Result<()> {
+    let mut outcome = herdr.agent_prompt_until_working(name, text)?;
+    if outcome != PromptOutcome::Working && herdr.agent_read(name, 40)?.contains(TRUST_DIALOG_TEXT)
+    {
+        accept_trust_dialog(herdr, name, pane)?;
+        outcome = herdr.agent_prompt_until_working(name, text)?;
+    }
+    match outcome {
+        PromptOutcome::Working => return Ok(()),
+        PromptOutcome::Blocked => anyhow::bail!(
+            "the first prompt was not sent: the agent is waiting for input; open the session to answer it"
+        ),
+        PromptOutcome::Stalled => {}
+    }
+    for _ in 0..ENTER_TRIES {
+        herdr.send_keys(pane, &["enter".to_string()])?;
+        if herdr.agent_wait_working(name)? {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("the first prompt was typed but did not start; open the session and press Enter")
+}
+
+fn is_outside_git(folder: &Path) -> bool {
+    folder.is_dir() && !folder.ancestors().any(|step| step.join(".git").exists())
+}
 const START_TRIES: u32 = 10;
+const ENTER_TRIES: u32 = 2;
+const GONE_AFTER_SECS: i64 = 60;
+const TRUST_DIALOG_TEXT: &str = "trust this folder";
 const PAGE_SAVE_TRIES: i64 = 3;
+const REPORT_STEPS: &str = "Report each step with `tb phase <planning|working|reviewing|final> [--page <html>]`; wrap any wait on the user with `tb waiting --page <html> -- <wait command>`.";
 
 #[derive(Debug)]
 pub enum Fail {
     NotFound,
     Bad(String),
+    Forbidden(String),
+    Closed,
     Internal(anyhow::Error),
 }
 
@@ -35,14 +75,21 @@ pub type Outcome<T> = Result<T, Fail>;
 #[derive(Debug, Deserialize)]
 pub struct NewSession {
     pub title: String,
-    pub repo: String,
+    #[serde(default)]
+    pub repo: Option<String>,
     #[serde(default)]
     pub prompt: String,
+    #[serde(default)]
+    pub orchestrator: bool,
+    #[serde(default)]
+    pub pane: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct NewPart {
     pub title: String,
+    #[serde(default)]
+    pub repo: Option<String>,
     pub scope: String,
     pub goal: String,
     pub done_check: String,
@@ -51,8 +98,24 @@ pub struct NewPart {
 #[derive(Debug, Deserialize)]
 pub struct NewJob {
     pub title: String,
-    pub repo: String,
+    #[serde(default)]
+    pub repo: Option<String>,
     pub parts: Vec<NewPart>,
+    #[serde(default)]
+    pub pane: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct Lineage {
+    parent_id: Option<i64>,
+    orchestrator: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SessionList {
+    All,
+    Live,
+    Done,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -144,13 +207,79 @@ impl App {
             .map(|name| name.to_string_lossy().to_string())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| repo.to_string());
-        connection.execute("INSERT INTO groups (name) VALUES (?1)", params![name])?;
-        let id = connection.last_insert_rowid();
+        let same_name: Option<i64> = connection
+            .query_row(
+                "SELECT id FROM groups WHERE name = ?1 COLLATE NOCASE",
+                params![name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = match same_name {
+            Some(id) => id,
+            None => {
+                connection.execute("INSERT INTO groups (name) VALUES (?1)", params![name])?;
+                connection.last_insert_rowid()
+            }
+        };
         connection.execute(
-            "INSERT INTO folders (group_id, path, pos) VALUES (?1, ?2, 0)",
+            "INSERT INTO folders (group_id, path, pos)
+             SELECT ?1, ?2, COALESCE(MAX(pos) + 1, 0) FROM folders WHERE group_id = ?1",
             params![id, repo],
         )?;
         Ok(id)
+    }
+
+    fn lineage(
+        connection: &Connection,
+        pane: Option<&str>,
+        orchestrator: bool,
+    ) -> Outcome<Lineage> {
+        let caller = match pane {
+            Some(pane) => store::session_by_pane(connection, pane)?,
+            None => None,
+        };
+        Ok(match caller {
+            Some(row) => Lineage {
+                parent_id: Some(row.parent_id.unwrap_or(row.id)),
+                orchestrator: false,
+            },
+            None => Lineage {
+                parent_id: None,
+                orchestrator,
+            },
+        })
+    }
+
+    pub(crate) fn expand_home(&self, text: &str) -> String {
+        let trimmed = text.trim();
+        let home = &self.inner.config.home_dir;
+        let expanded = match trimmed.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None if trimmed == "~" => home.clone(),
+            None => return trimmed.to_string(),
+        };
+        let mut cleaned = std::path::PathBuf::new();
+        for part in expanded.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    cleaned.pop();
+                }
+                std::path::Component::CurDir => {}
+                other => cleaned.push(other),
+            }
+        }
+        cleaned.display().to_string()
+    }
+
+    fn expand_repo(&self, repo: &str) -> String {
+        normalize_repo(&self.expand_home(repo))
+    }
+
+    fn check_repo_folder(&self, repo: &str) -> Outcome<()> {
+        if self.inner.config.check_repo_folders && !Path::new(repo).is_dir() {
+            return Err(Fail::Bad(format!("folder does not exist: {repo}")));
+        }
+        Ok(())
     }
 
     fn insert_session(
@@ -160,6 +289,7 @@ impl App {
         repo: &str,
         prompt: &str,
         job: Option<(i64, &NewPart)>,
+        lineage: Lineage,
     ) -> Outcome<i64> {
         let repo = normalize_repo(repo);
         if title.trim().is_empty() {
@@ -170,8 +300,8 @@ impl App {
         }
         let group_id = Self::group_for_repo(connection, &repo)?;
         connection.execute(
-            "INSERT INTO sessions (title, repo, group_id, job_id, prompt, scope, goal, done_check, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO sessions (title, repo, group_id, job_id, prompt, scope, goal, done_check, created_at, parent_id, orchestrator)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 title.trim(),
                 repo,
@@ -181,7 +311,9 @@ impl App {
                 job.map(|(_, p)| p.scope.as_str()),
                 job.map(|(_, p)| p.goal.as_str()),
                 job.map(|(_, p)| p.done_check.as_str()),
-                self.now()
+                self.now(),
+                lineage.parent_id,
+                lineage.orchestrator
             ],
         )?;
         let id = connection.last_insert_rowid();
@@ -190,8 +322,45 @@ impl App {
     }
 
     pub fn create_session(&self, new: NewSession) -> Outcome<Value> {
+        let repo = self.expand_repo(new.repo.as_deref().unwrap_or(""));
+        let scratch = repo.is_empty();
+        if !scratch {
+            self.check_repo_folder(&repo)?;
+        }
+        let scratch_root = self.inner.config.data_dir.join("orchestrators");
+        let group_repo = if scratch {
+            scratch_root.display().to_string()
+        } else {
+            repo
+        };
         let value = self.with_db(|connection| {
-            let id = self.insert_session(connection, &new.title, &new.repo, &new.prompt, None)?;
+            let transaction = connection.unchecked_transaction()?;
+            let lineage = Self::lineage(&transaction, new.pane.as_deref(), new.orchestrator)?;
+            if scratch && !lineage.orchestrator {
+                return Err(Fail::Bad("repo is empty".into()));
+            }
+            let id = self.insert_session(
+                &transaction,
+                &new.title,
+                &group_repo,
+                &new.prompt,
+                None,
+                lineage,
+            )?;
+            if scratch {
+                let folder = scratch_root.join(id.to_string());
+                if folder.exists() {
+                    std::fs::remove_dir_all(&folder)
+                        .map_err(|error| Fail::Internal(error.into()))?;
+                }
+                std::fs::create_dir_all(&folder).map_err(|error| Fail::Internal(error.into()))?;
+                let folder_text = folder.display().to_string();
+                transaction.execute(
+                    "UPDATE sessions SET repo = ?1, worktree = ?1, scratch = 1 WHERE id = ?2",
+                    params![folder_text, id],
+                )?;
+            }
+            transaction.commit()?;
             let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
             Ok(store::session_json(connection, &row)?)
         })?;
@@ -211,25 +380,52 @@ impl App {
         {
             return Err(Fail::Bad("every part needs a title and a scope".into()));
         }
+        let job_repo = new
+            .repo
+            .as_deref()
+            .map(|repo| self.expand_repo(repo))
+            .filter(|repo| !repo.is_empty());
+        let part_repos = new
+            .parts
+            .iter()
+            .map(|part| {
+                part.repo
+                    .as_deref()
+                    .map(|repo| self.expand_repo(repo))
+                    .filter(|repo| !repo.is_empty())
+                    .or_else(|| job_repo.clone())
+                    .ok_or_else(|| Fail::Bad(format!("part \"{}\" has no repo", part.title)))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for repo in job_repo.iter().chain(&part_repos) {
+            self.check_repo_folder(repo)?;
+        }
         let value = self.with_db(|connection| {
             let transaction = connection.unchecked_transaction()?;
+            let lineage = Self::lineage(&transaction, new.pane.as_deref(), false)?;
             transaction.execute(
                 "INSERT INTO jobs (title, repo, created_at) VALUES (?1, ?2, ?3)",
-                params![new.title.trim(), normalize_repo(&new.repo), self.now()],
+                params![
+                    new.title.trim(),
+                    job_repo.clone().unwrap_or_default(),
+                    self.now()
+                ],
             )?;
             let job_id = transaction.last_insert_rowid();
             let mut ids = Vec::new();
-            for part in &new.parts {
+            for (part, repo) in new.parts.iter().zip(&part_repos) {
                 ids.push(self.insert_session(
                     &transaction,
                     &part.title,
-                    &new.repo,
+                    repo,
                     &part.goal,
                     Some((job_id, part)),
+                    lineage,
                 )?);
             }
             transaction.commit()?;
-            let mut value = Self::job_json(connection, job_id)?.ok_or(Fail::NotFound)?;
+            let mut value = Self::job_json(connection, job_id, &store::run_stats(connection)?)?
+                .ok_or(Fail::NotFound)?;
             value["sessions"] = json!(ids);
             Ok(value)
         })?;
@@ -238,7 +434,11 @@ impl App {
         Ok(value)
     }
 
-    fn job_json(connection: &Connection, id: i64) -> Outcome<Option<Value>> {
+    fn job_json(
+        connection: &Connection,
+        id: i64,
+        stats: &store::RunStats,
+    ) -> Outcome<Option<Value>> {
         let job: Option<(String, String, i64)> = connection
             .query_row(
                 "SELECT title, repo, created_at FROM jobs WHERE id = ?1",
@@ -254,10 +454,7 @@ impl App {
             .iter()
             .filter(|row| row.phase == "final" || row.phase == "done")
             .count();
-        let sessions = rows
-            .iter()
-            .map(|row| store::session_json(connection, row))
-            .collect::<anyhow::Result<Vec<_>>>()?;
+        let sessions = store::sessions_json(connection, &rows, stats)?;
         Ok(Some(json!({
             "id": id,
             "title": title,
@@ -270,31 +467,45 @@ impl App {
     }
 
     pub fn first_mate(&self) -> Outcome<Value> {
+        self.first_mate_with(None)
+    }
+
+    pub(crate) fn live_first_mate(connection: &Connection) -> Outcome<Option<SessionRow>> {
+        Ok(store::sessions_where(
+            connection,
+            "WHERE first_mate = 1 AND phase != 'done' ORDER BY id DESC LIMIT 1",
+            &[],
+        )?
+        .into_iter()
+        .next())
+    }
+
+    pub(crate) fn first_mate_with(&self, pending: Option<&str>) -> Outcome<Value> {
         let folder = self.inner.config.data_dir.join("firstmate");
         std::fs::create_dir_all(&folder).map_err(|error| Fail::Internal(error.into()))?;
         let folder_text = folder.display().to_string();
-        let (value, created) = self.with_db(|connection| {
-            if let Some(row) = store::sessions_where(
-                connection,
-                "WHERE first_mate = 1 AND phase != 'done' ORDER BY id DESC LIMIT 1",
-                &[],
-            )?
-            .into_iter()
-            .next()
-            {
-                return Ok((store::session_json(connection, &row)?, false));
+        let (value, changed) = self.with_db(|connection| {
+            if let Some(row) = Self::live_first_mate(connection)? {
+                if let Some(text) = pending {
+                    connection.execute(
+                        "UPDATE sessions SET pending_message = CASE WHEN pending_message IS NULL THEN ?1 ELSE pending_message || char(10) || ?1 END WHERE id = ?2",
+                        params![text, row.id],
+                    )?;
+                }
+                let row = store::session(connection, row.id)?.ok_or(Fail::NotFound)?;
+                return Ok((store::session_json(connection, &row)?, pending.is_some()));
             }
             let group_id = Self::group_for_repo(connection, &folder_text)?;
             connection.execute(
-                "INSERT INTO sessions (title, repo, group_id, first_mate, created_at) VALUES ('First mate', ?1, ?2, 1, ?3)",
-                params![folder_text, group_id, self.now()],
+                "INSERT INTO sessions (title, repo, group_id, first_mate, pending_message, created_at) VALUES ('First mate', ?1, ?2, 1, ?3, ?4)",
+                params![folder_text, group_id, pending, self.now()],
             )?;
             let id = connection.last_insert_rowid();
             store::add_event(connection, id, "created", "first mate", self.now())?;
             let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
             Ok((store::session_json(connection, &row)?, true))
         })?;
-        if created {
+        if changed {
             self.changed("sessions");
             self.kick();
         }
@@ -302,8 +513,13 @@ impl App {
     }
 
     pub async fn screen(&self, id: i64, lines: u32) -> Outcome<Value> {
-        let name = self.agent_name(id)?;
-        let herdr = self.inner.deps.herdr.clone();
+        let row =
+            self.with_db(|connection| store::session(connection, id)?.ok_or(Fail::NotFound))?;
+        if row.closed {
+            return Ok(json!({"text": row.last_screen.unwrap_or_default()}));
+        }
+        let herdr = self.herdr_for(row.first_mate);
+        let name = row.agent_name.ok_or(Fail::NotFound)?;
         let lines = lines.clamp(1, 2000);
         let text = tokio::task::spawn_blocking(move || herdr.agent_read(&name, lines))
             .await
@@ -312,7 +528,9 @@ impl App {
     }
 
     pub fn job(&self, id: i64) -> Outcome<Value> {
-        self.with_db(|connection| Self::job_json(connection, id)?.ok_or(Fail::NotFound))
+        self.with_db(|connection| {
+            Self::job_json(connection, id, &store::run_stats(connection)?)?.ok_or(Fail::NotFound)
+        })
     }
 
     pub fn jobs(&self) -> Outcome<Value> {
@@ -321,12 +539,55 @@ impl App {
             let ids = statement
                 .query_map([], |row| row.get::<_, i64>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            let stats = store::run_stats(connection)?;
             let mut out = Vec::new();
             for id in ids {
-                if let Some(job) = Self::job_json(connection, id)? {
+                if let Some(job) = Self::job_json(connection, id, &stats)? {
                     out.push(job);
                 }
             }
+            Ok(json!(out))
+        })
+    }
+
+    pub fn live_jobs(&self) -> Outcome<Value> {
+        self.with_db(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT jobs.id, jobs.title, jobs.repo, jobs.created_at, sessions.id, sessions.phase
+                 FROM jobs JOIN sessions ON sessions.job_id = jobs.id
+                 WHERE jobs.id IN (SELECT job_id FROM sessions WHERE phase != 'done')
+                 ORDER BY jobs.id DESC, sessions.id",
+            )?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let out = rows
+                .chunk_by(|left, right| left.0 == right.0)
+                .map(|parts| {
+                    let (id, title, repo, created_at, _, _) = &parts[0];
+                    json!({
+                        "id": id,
+                        "title": title,
+                        "repo": repo,
+                        "created_at": created_at,
+                        "parts_total": parts.len(),
+                        "parts_final": parts
+                            .iter()
+                            .filter(|part| part.5 == "final" || part.5 == "done")
+                            .count(),
+                        "sessions": parts.iter().map(|part| part.4).collect::<Vec<_>>(),
+                    })
+                })
+                .collect::<Vec<_>>();
             Ok(json!(out))
         })
     }
@@ -338,13 +599,12 @@ impl App {
         })
     }
 
-    pub fn sessions(&self, group: Option<i64>, done_only: bool) -> Outcome<Value> {
+    pub fn sessions(&self, group: Option<i64>, list: SessionList) -> Outcome<Value> {
         self.with_db(|connection| {
-            let phase_clause = if done_only { "phase = 'done'" } else { "1 = 1" };
-            let order = if done_only {
-                "ended_at DESC, id DESC"
-            } else {
-                "id"
+            let (phase_clause, order) = match list {
+                SessionList::All => ("1 = 1", "id"),
+                SessionList::Live => ("phase != 'done'", "id"),
+                SessionList::Done => ("phase = 'done'", "ended_at DESC, id DESC"),
             };
             let rows = match group {
                 Some(group_id) => store::sessions_where(
@@ -358,11 +618,8 @@ impl App {
                     &[],
                 )?,
             };
-            let list = rows
-                .iter()
-                .map(|row| store::session_json(connection, row))
-                .collect::<anyhow::Result<Vec<_>>>()?;
-            Ok(json!(list))
+            let stats = store::run_stats(connection)?;
+            Ok(json!(store::sessions_json(connection, &rows, &stats)?))
         })
     }
 
@@ -376,13 +633,23 @@ impl App {
                     |row| row.get(0),
                 )
             };
+            let sessions_ram_mb: i64 = connection.query_row(
+                &format!(
+                    "SELECT COALESCE(SUM(ram_mb), 0) FROM sessions WHERE {}",
+                    store::RUNNING_SQL
+                ),
+                [],
+                |row| row.get(0),
+            )?;
             Ok(json!({
-                "running": count("started_at IS NOT NULL AND phase != 'done' AND first_mate = 0")?,
-                "queued": count("started_at IS NULL AND phase = 'backlog'")?,
-                "waiting": count("waiting_source IS NOT NULL AND phase != 'done'")?,
+                "running": count(&format!("{} AND first_mate = 0", store::RUNNING_SQL))?,
+                "queued": count(store::QUEUED_SQL)?,
+                "waiting": count(crate::activity::WAITING_SHOWN_SQL)?,
                 "ram_free_percent": free,
-                "max_running": self.inner.config.max_running,
+                "max_running": (self.inner.config.max_running != usize::MAX).then_some(self.inner.config.max_running),
                 "min_free_percent": self.inner.config.min_free_percent,
+                "sessions_ram_mb": sessions_ram_mb,
+                "ram_estimate_mb": store::run_stats(connection)?.ram_estimate_mb,
             }))
         })
     }
@@ -391,7 +658,13 @@ impl App {
         store::session_by_pane(connection, pane)?.ok_or(Fail::NotFound)
     }
 
-    fn touch_page(&self, connection: &Connection, session_id: i64, page: &str) -> Outcome<()> {
+    fn touch_page(
+        &self,
+        connection: &Connection,
+        session_id: i64,
+        page: &str,
+        verdict: bool,
+    ) -> Outcome<()> {
         let page = page.trim();
         if !page.starts_with('/') || !page.ends_with(".html") {
             return Err(Fail::Bad(
@@ -409,9 +682,9 @@ impl App {
             return Err(Fail::Bad(format!("page {page} does not exist")));
         }
         connection.execute(
-            "INSERT INTO pages (session_id, path, state, touched_at) VALUES (?1, ?2, 'live', ?3)
-             ON CONFLICT(session_id, path) DO UPDATE SET state = 'live', touched_at = excluded.touched_at",
-            params![session_id, page, self.now()],
+            "INSERT INTO pages (session_id, path, state, touched_at, verdict) VALUES (?1, ?2, 'live', ?3, ?4)
+             ON CONFLICT(session_id, path) DO UPDATE SET state = 'live', touched_at = excluded.touched_at, verdict = MAX(verdict, excluded.verdict)",
+            params![session_id, page, self.now(), verdict],
         )?;
         Ok(())
     }
@@ -425,12 +698,14 @@ impl App {
         }
         let value = self.with_db(|connection| {
             let row = Self::pane_session(connection, pane)?;
+            let quiet_parent = store::parent_of_busy_worker(connection, row.id)?;
             connection.execute(
-                "UPDATE sessions SET phase = ?1 WHERE id = ?2",
+                "UPDATE sessions SET phase = ?1, reopened = 0 WHERE id = ?2",
                 params![phase, row.id],
             )?;
+            self.tell_if_quiet_ended(connection, quiet_parent)?;
             if let Some(page) = page {
-                self.touch_page(connection, row.id, page)?;
+                self.touch_page(connection, row.id, page, phase == "final")?;
             }
             store::add_event(connection, row.id, "phase", phase, self.now())?;
             let row = store::session(connection, row.id)?.ok_or(Fail::NotFound)?;
@@ -440,17 +715,32 @@ impl App {
         Ok(value)
     }
 
-    pub fn mark_done(&self, id: i64) -> Outcome<Value> {
-        let value = self.with_db(|connection| {
-            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
-            connection.execute(
-                "UPDATE sessions SET phase = 'done', ended_at = ?1, waiting_source = NULL WHERE id = ?2",
-                params![self.now(), row.id],
+    pub async fn mark_done(&self, id: i64) -> Outcome<Value> {
+        let _guard = self.inner.tick_lock.lock().await;
+        self.mark_done_locked(id).await
+    }
+
+    async fn mark_done_locked(&self, id: i64) -> Outcome<Value> {
+        let row =
+            self.with_db(|connection| store::session(connection, id)?.ok_or(Fail::NotFound))?;
+        let closing = self.close_workspace(&row).await?;
+        let (closed, last_screen, error) = Self::closing_columns(&row, closing);
+        self.with_db(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let quiet_parent = store::parent_of_busy_worker(&transaction, row.id)?;
+            transaction.execute(
+                "UPDATE sessions SET phase = 'done', ended_at = ?1, waiting_source = NULL, stopped = 0, paused_at = NULL, pause_note = NULL, reopened = 0, ram_mb = NULL, background = NULL, closed = ?2, last_screen = ?3, error = ?4 WHERE id = ?5",
+                params![self.now(), closed, last_screen, error, row.id],
             )?;
-            store::add_event(connection, row.id, "phase", "done", self.now())?;
-            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
-            Ok(store::session_json(connection, &row)?)
+            store::add_event(&transaction, row.id, "phase", "done", self.now())?;
+            transaction.commit()?;
+            self.tell_if_quiet_ended(connection, quiet_parent)
         })?;
+        self.forget_focus(id);
+        self.put_back_work_files(id).await;
+        self.save_live_pages_of_session(id).await;
+        self.forget_work_files(id);
+        let value = self.session(id)?;
         self.changed("sessions");
         self.kick();
         Ok(value)
@@ -462,30 +752,62 @@ impl App {
         row: &SessionRow,
         wait: Option<Wait>,
     ) -> Outcome<()> {
-        let was = row.waiting_source.is_some();
+        let was_shown = store::waiting_is_shown(connection, row.id)?;
         connection.execute(
             "UPDATE sessions SET waiting_source = ?1 WHERE id = ?2",
             params![wait.map(Wait::name), row.id],
         )?;
-        match (was, wait) {
-            (false, Some(waiting)) => {
+        let newly_shown = !was_shown && store::waiting_is_shown(connection, row.id)?;
+        match wait {
+            Some(waiting) if newly_shown => {
                 store::add_event(connection, row.id, "waiting", waiting.name(), self.now())?;
-                self.inner
-                    .deps
-                    .notifier
-                    .notify("Taskboard", &format!("{} is waiting on you", row.title));
             }
-            (true, None) => store::add_event(connection, row.id, "answered", "", self.now())?,
+            None if was_shown => {
+                store::add_event(connection, row.id, "answered", "", self.now())?;
+            }
             _ => {}
         }
+        if newly_shown {
+            self.tell_waiting(&row.title);
+        }
         Ok(())
+    }
+
+    pub(crate) fn tell_if_quiet_ended(
+        &self,
+        connection: &Connection,
+        id: Option<i64>,
+    ) -> Outcome<()> {
+        let Some(id) = id else { return Ok(()) };
+        let title: Option<String> = connection
+            .query_row(
+                &format!(
+                    "SELECT title FROM sessions WHERE id = ?1 AND waiting_source = 'notify' AND {}",
+                    crate::activity::WAITING_SHOWN_SQL
+                ),
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(title) = title {
+            store::add_event(connection, id, "waiting", Wait::Notify.name(), self.now())?;
+            self.tell_waiting(&title);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn tell_waiting(&self, title: &str) {
+        self.inner
+            .deps
+            .notifier
+            .notify("Taskboard", &format!("{title} is waiting on you"));
     }
 
     pub fn waiting(&self, pane: &str, on: bool, page: Option<&str>) -> Outcome<Value> {
         let value = self.with_db(|connection| {
             let row = Self::pane_session(connection, pane)?;
             if let Some(page) = page {
-                self.touch_page(connection, row.id, page)?;
+                self.touch_page(connection, row.id, page, false)?;
             }
             self.set_waiting(connection, &row, if on { Some(Wait::Page) } else { None })?;
             let row = store::session(connection, row.id)?.ok_or(Fail::NotFound)?;
@@ -498,37 +820,49 @@ impl App {
     pub fn hook(&self, pane: &str, event: &Value) -> Outcome<()> {
         let name = event["hook_event_name"].as_str().unwrap_or("");
         let tool = event["tool_name"].as_str().unwrap_or("");
+        let mut activity_saved = false;
         let handled = self.with_db(|connection| {
             let Some(row) = store::session_by_pane(connection, pane)? else { return Ok(false) };
+            if name == "PreToolUse" && !tool.is_empty() {
+                let text = crate::activity::tool_activity(tool, &event["tool_input"]);
+                connection.execute(
+                    "UPDATE sessions SET activity = ?1, activity_at = ?2 WHERE id = ?3",
+                    params![text, self.now(), row.id],
+                )?;
+                activity_saved = true;
+            }
             let current = row.waiting_source.as_deref();
-            match name {
+            let wait = match name {
                 "SessionStart" => {
-                    if let Some(claude_id) = event["session_id"].as_str().filter(|text| !text.is_empty()) {
-                        connection.execute(
-                            "INSERT OR IGNORE INTO claude_ids (session_id, claude_id, at) VALUES (?1, ?2, ?3)",
-                            params![row.id, claude_id, self.now()],
-                        )?;
-                    }
+                    let Some(claude_id) = event["session_id"].as_str().filter(|text| !text.is_empty()) else { return Ok(false) };
+                    let inserted = connection.execute(
+                        "INSERT OR IGNORE INTO claude_ids (session_id, claude_id, at) VALUES (?1, ?2, ?3)",
+                        params![row.id, claude_id, self.now()],
+                    )?;
+                    return Ok(inserted > 0);
                 }
-                "PreToolUse" if tool == "AskUserQuestion" => self.set_waiting(connection, &row, Some(Wait::Ask))?,
+                "PreToolUse" if tool == "AskUserQuestion" => Some(Wait::Ask),
                 "PreToolUse" | "PostToolUse" => {
                     let clears = match current {
                         Some("notify") => true,
                         Some("ask") => name == "PostToolUse" && tool == "AskUserQuestion",
                         _ => false,
                     };
-                    if clears {
-                        self.set_waiting(connection, &row, None)?;
+                    if !clears {
+                        return Ok(false);
                     }
+                    None
                 }
-                "Notification" if current.is_none() => {
-                    self.set_waiting(connection, &row, Some(Wait::Notify))?
-                }
-                "UserPromptSubmit" if current.is_some() => self.set_waiting(connection, &row, None)?,
-                _ => {}
-            }
+                "Notification" if current.is_none() => Some(Wait::Notify),
+                "UserPromptSubmit" if current.is_some() => None,
+                _ => return Ok(false),
+            };
+            self.set_waiting(connection, &row, wait)?;
             Ok(true)
         })?;
+        if activity_saved {
+            self.note_news_pending();
+        }
         if handled {
             self.changed("sessions");
         }
@@ -558,6 +892,14 @@ impl App {
             return Err(Fail::Bad("name is empty".into()));
         }
         let value = self.with_db(|connection| {
+            let taken: bool = connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM groups WHERE name = ?1 COLLATE NOCASE AND id != ?2)",
+                params![name, id],
+                |row| row.get(0),
+            )?;
+            if taken {
+                return Err(Fail::Bad(format!("a group named {name} already exists")));
+            }
             if connection.execute(
                 "UPDATE groups SET name = ?1 WHERE id = ?2",
                 params![name, id],
@@ -610,46 +952,83 @@ impl App {
         Ok(value)
     }
 
-    pub fn page_file(&self, id: i64) -> Outcome<PathBuf> {
+    pub(crate) fn herdr_for(&self, first_mate: bool) -> std::sync::Arc<dyn Herdr> {
+        if first_mate {
+            self.inner.mate_herdr.clone()
+        } else {
+            self.inner.deps.herdr.clone()
+        }
+    }
+
+    pub(crate) fn mate_has_own_herdr(&self) -> bool {
+        !std::ptr::addr_eq(
+            std::sync::Arc::as_ptr(&self.inner.deps.herdr),
+            std::sync::Arc::as_ptr(&self.inner.mate_herdr),
+        )
+    }
+
+    fn open_agent(&self, id: i64) -> Outcome<(String, bool)> {
         self.with_db(|connection| {
-            let found: Option<(String, String, Option<String>)> = connection
-                .query_row(
-                    "SELECT path, state, saved_path FROM pages WHERE id = ?1",
-                    params![id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            match found {
-                Some((_, state, Some(saved))) if state == "saved" => Ok(PathBuf::from(saved)),
-                Some((path, _, _)) => Ok(PathBuf::from(path)),
-                None => Err(Fail::NotFound),
+            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
+            if row.closed {
+                return Err(Fail::Closed);
             }
+            Ok((row.agent_name.ok_or(Fail::NotFound)?, row.first_mate))
         })
     }
 
     pub fn agent_name(&self, id: i64) -> Outcome<String> {
-        self.with_db(|connection| {
-            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
-            row.agent_name.ok_or(Fail::NotFound)
-        })
+        Ok(self.open_agent(id)?.0)
     }
 
-    pub fn attach_command(&self, name: &str) -> Vec<String> {
-        self.inner.deps.herdr.attach_command(name)
+    pub fn session_attach_command(&self, id: i64) -> Outcome<Vec<String>> {
+        let (name, first_mate) = self.open_agent(id)?;
+        Ok(self.herdr_for(first_mate).attach_command(&name))
     }
 
     pub fn send_message(&self, id: i64, text: &str) -> Outcome<()> {
-        let name = self.agent_name(id)?;
-        self.inner.deps.herdr.agent_prompt(&name, text)?;
+        let (name, first_mate) = self.open_agent(id)?;
+        self.herdr_for(first_mate).agent_prompt(&name, text)?;
         Ok(())
     }
 
     fn first_prompt(connection: &Connection, row: &SessionRow) -> Outcome<String> {
         if row.first_mate {
-            return Ok(format!(
-                "Use the firstmate skill. You are the First mate of this taskboard (session {}). Start with a short summary of all sessions (tb list, tb status, tb read <id>), then wait for a job.",
+            let mut text = format!(
+                "Use the firstmate skill in read only mode. You are the ONE First mate of this taskboard (session {}), for all repos, and you answer questions about sessions. Read the board with tb list, tb status and tb read <id>. Answer every board message with `tb update` and keep it short: `tb update \"text\"`; you may leave the user a reminder with `tb remind \"text\" [--due YYYY-MM-DD|tomorrow]`. You never file, stop, resume or reorder work: do not run tb job, tb new, tb priority, tb stop or tb resume.",
                 row.id
-            ));
+            );
+            if let Some(message) = &row.pending_message {
+                text.push('\n');
+                text.push_str(message);
+            }
+            return Ok(text);
+        }
+        if row.orchestrator {
+            let mut parts = vec![
+                "Use the firstmate skill in orchestrator mode.".to_string(),
+                format!(
+                    "You are the orchestrator of session {} \"{}\" in {}.",
+                    row.id, row.title, row.repo
+                ),
+            ];
+            if !row.prompt.trim().is_empty() {
+                parts.push(row.prompt.trim().to_string());
+            }
+            if !row.scratch && is_outside_git(Path::new(&row.repo)) {
+                parts.push("This folder is not a git repo: pick the repo inside it that fits the task (ask the user if unsure) and work there; file workers with that repo.".to_string());
+            }
+            if row.scratch {
+                parts.push("No repo was given: find the right repo (ask the user if unsure), then file workers with a repo per part, or a one-part job to work in that repo.".to_string());
+            }
+            parts.push("Do the work yourself by default. Split into parallel workers with `tb job --file job.json` only when the work is big and the parts do not touch the same files; your workers show inside your card.".to_string());
+            parts.push(
+                "`tb stop --all` and `tb resume --all` act only on your workers.".to_string(),
+            );
+            parts.push("Post short notes with `tb update \"text\"`.".to_string());
+            parts.push("Show the tickets that wait with `tb next \"Ticket | why it waits\"`, one quoted part per ticket; each call replaces the list and `tb next --clear` empties it.".to_string());
+            parts.push(REPORT_STEPS.to_string());
+            return Ok(parts.join("\n"));
         }
         let mut parts = Vec::new();
         if !row.prompt.trim().is_empty() {
@@ -672,27 +1051,38 @@ impl App {
         if let Some(done_check) = &row.done_check {
             parts.push(format!("Done check: {done_check}"));
         }
+        parts.push(REPORT_STEPS.to_string());
         parts.push(
-            "Report each step with `tb phase <planning|working|reviewing|final> [--page <html>]`; wrap any wait on the user with `tb waiting --page <html> -- <wait command>`."
+            "After planning, run `tb eta HH:MM` with the time you expect to finish (24-hour, local time); run it again when it slips."
+                .to_string(),
+        );
+        parts.push(
+            "Add reminders for the user with `tb remind \"text\" [--due YYYY-MM-DD|tomorrow]`."
                 .to_string(),
         );
         Ok(parts.join("\n"))
     }
 
     async fn start_session(&self, id: i64) -> Outcome<()> {
-        let (row, prompt) = self.with_db(|connection| {
+        let (row, prompt, resume_id) = self.with_db(|connection| {
             let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
             let prompt = Self::first_prompt(connection, &row)?;
-            Ok((row, prompt))
+            let resume_id = if row.started_at.is_some() {
+                store::claude_ids(connection, id)?.pop()
+            } else {
+                None
+            };
+            Ok((row, prompt, resume_id))
         })?;
-        let herdr = self.inner.deps.herdr.clone();
+        let are_files_back = self.put_back_work_files(id).await;
+        let herdr = self.herdr_for(row.first_mate);
         let branch = format!("tb/{}-{}", row.id, slug(&row.title));
         let name = format!("tb-{}", row.id);
         let repo = PathBuf::from(&row.repo);
         let title = row.title.clone();
         let first_mate = row.first_mate;
         let made_before = match (&row.pane_id, &row.worktree, &row.workspace_id) {
-            (Some(pane_id), Some(path), Some(workspace_id)) => Some((
+            (Some(pane_id), Some(path), Some(workspace_id)) if !row.closed => Some((
                 row.branch.clone(),
                 crate::herdr::Worktree {
                     workspace_id: workspace_id.clone(),
@@ -707,9 +1097,19 @@ impl App {
         } else {
             let herdr = herdr.clone();
             let branch = branch.clone();
+            let kept_path = row.worktree.clone().map(PathBuf::from);
+            let kept_branch = row.branch.clone();
             tokio::task::spawn_blocking(move || {
-                if first_mate {
+                if let Some(path) = kept_path {
+                    herdr
+                        .workspace_create(&path, &title)
+                        .map(|workspace| (kept_branch, workspace))
+                } else if first_mate {
                     std::fs::create_dir_all(&repo)?;
+                    herdr
+                        .workspace_create(&repo, &title)
+                        .map(|workspace| (None, workspace))
+                } else if is_outside_git(&repo) {
                     herdr
                         .workspace_create(&repo, &title)
                         .map(|workspace| (None, workspace))
@@ -724,7 +1124,7 @@ impl App {
         };
         self.with_db(|connection| {
             connection.execute(
-                "UPDATE sessions SET branch = ?1, worktree = ?2, workspace_id = ?3, pane_id = ?4, agent_name = ?5 WHERE id = ?6",
+                "UPDATE sessions SET branch = ?1, worktree = ?2, workspace_id = ?3, pane_id = ?4, agent_name = ?5, closed = 0 WHERE id = ?6",
                 params![
                     branch_used,
                     worktree.path.display().to_string(),
@@ -740,7 +1140,8 @@ impl App {
         let retry_wait = self.inner.config.start_retry_wait;
         let started_before = self.with_db(|connection| {
             let count: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND kind = 'agent_started'",
+                "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND kind = 'agent_started'
+                 AND id > COALESCE((SELECT MAX(id) FROM events WHERE session_id = ?1 AND kind IN ('stopped', 'paused')), 0)",
                 params![id],
                 |row| row.get(0),
             )?;
@@ -748,12 +1149,20 @@ impl App {
         })?;
         let mut needs_trust = false;
         if !started_before {
+            let mut args = vec![
+                "--dangerously-skip-permissions".to_string(),
+                "--model".to_string(),
+                self.inner.config.model.clone(),
+            ];
+            if let Some(claude_id) = &resume_id {
+                args.push("--resume".to_string());
+                args.push(claude_id.clone());
+            }
             let outcome = {
                 let herdr = herdr.clone();
                 let name = name.clone();
                 let pane = pane.clone();
                 tokio::task::spawn_blocking(move || -> anyhow::Result<StartOutcome> {
-                    let args = vec!["--dangerously-skip-permissions".to_string()];
                     let mut tries = 0;
                     loop {
                         tries += 1;
@@ -777,43 +1186,90 @@ impl App {
             })?;
             needs_trust = outcome == StartOutcome::NeedsTrust;
         }
+        let first_text = if resume_id.is_some() {
+            row.pending_message.clone()
+        } else {
+            Some(match &row.pending_message {
+                Some(message) if !row.first_mate => format!("{prompt}\n{message}"),
+                _ => prompt,
+            })
+        };
         let prompted = {
             let name = name.clone();
             tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                 if needs_trust {
-                    herdr.send_keys(&pane, &["down".to_string(), "enter".to_string()])?;
-                    herdr.agent_wait_idle(&name)?;
+                    accept_trust_dialog(herdr.as_ref(), &name, &pane)?;
                 }
-                herdr.agent_prompt(&name, &prompt)
+                match first_text {
+                    Some(text) => send_first_prompt(herdr.as_ref(), &name, &pane, &text),
+                    None => Ok(()),
+                }
             })
             .await
             .map_err(|error| Fail::Internal(error.into()))?
         };
         prompted?;
         self.with_db(|connection| {
-            connection.execute(
-                "UPDATE sessions SET phase = 'planning', started_at = ?1, error = NULL, state = 'working' WHERE id = ?2",
-                params![self.now(), id],
-            )?;
-            store::add_event(connection, id, "started", &name, self.now())?;
+            if row.started_at.is_some() {
+                let quiet_parent = store::parent_of_busy_worker(connection, id)?;
+                let phase = row.stop_phase.as_deref().unwrap_or("planning");
+                let reopened =
+                    phase == "final" && row.pending_message.is_some() && !row.first_mate;
+                connection.execute(
+                    "UPDATE sessions SET phase = ?1, reopened = ?3, error = NULL, state = 'working', pending_message = NULL WHERE id = ?2",
+                    params![if reopened { "working" } else { phase }, id, reopened],
+                )?;
+                store::add_event(connection, id, "restarted", &name, self.now())?;
+                self.tell_if_quiet_ended(connection, quiet_parent)?;
+            } else {
+                connection.execute(
+                    "UPDATE sessions SET phase = 'planning', started_at = ?1, error = NULL, state = 'working', pending_message = NULL WHERE id = ?2",
+                    params![self.now(), id],
+                )?;
+                store::add_event(connection, id, "started", &name, self.now())?;
+            }
             Ok(())
         })?;
+        if are_files_back {
+            self.forget_work_files(id);
+        }
+        self.focus_if_asked(id).await;
         Ok(())
     }
 
     pub(crate) async fn run_queue(&self) {
         let _guard = self.inner.tick_lock.lock().await;
         loop {
-            if self.inner.deps.memory.free_percent() < self.inner.config.min_free_percent {
+            let free = self.inner.deps.memory.free_percent();
+            if free < self.inner.config.min_free_percent {
                 break;
             }
             let next = self.with_db(|connection| {
                 let running: i64 = connection.query_row(
-                    "SELECT COUNT(*) FROM sessions WHERE started_at IS NOT NULL AND phase != 'done' AND first_mate = 0",
+                    &format!(
+                        "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0",
+                        store::RUNNING_SQL
+                    ),
                     [],
                     |row| row.get(0),
                 )?;
-                let only_first_mate = if running as usize >= self.inner.config.max_running {
+                let starting: i64 = connection.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0 AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.id AND e.kind IN ('started', 'restarted') AND e.at > ?1)",
+                        store::RUNNING_SQL
+                    ),
+                    params![self.now() - START_SETTLE_SECS],
+                    |row| row.get(0),
+                )?;
+                let ram_is_short = self.inner.config.total_ram_mb > 0 && {
+                    let estimate = store::run_stats(connection)?.ram_estimate_mb.max(0) as u64;
+                    let cost = (estimate * 100).div_ceil(self.inner.config.total_ram_mb) as i64;
+                    i64::from(free) - cost * (starting + 1)
+                        < i64::from(self.inner.config.min_free_percent)
+                };
+                let only_first_mate = if (ram_is_short && running > 0)
+                    || running as usize >= self.inner.config.max_running
+                {
                     "AND first_mate = 1"
                 } else {
                     ""
@@ -821,7 +1277,8 @@ impl App {
                 Ok(connection
                     .query_row(
                         &format!(
-                            "SELECT id FROM sessions WHERE started_at IS NULL AND phase = 'backlog' AND error IS NULL {only_first_mate} ORDER BY first_mate DESC, created_at, id LIMIT 1"
+                            "SELECT id FROM sessions WHERE {} AND error IS NULL {only_first_mate} ORDER BY first_mate DESC, priority DESC, id LIMIT 1",
+                            store::QUEUED_SQL
                         ),
                         [],
                         |row| row.get::<_, i64>(0),
@@ -832,16 +1289,18 @@ impl App {
             if let Err(fail) = self.start_session(id).await {
                 let text = match fail {
                     Fail::Internal(e) => format!("{e:#}"),
-                    Fail::Bad(text) => text,
+                    Fail::Bad(text) | Fail::Forbidden(text) => text,
+                    Fail::Closed => "session is closed".to_string(),
                     Fail::NotFound => "session not found".to_string(),
                 };
                 let _ = self.with_db(|connection| {
+                    let quiet_parent = store::parent_of_busy_worker(connection, id)?;
                     connection.execute(
                         "UPDATE sessions SET error = ?1 WHERE id = ?2",
                         params![text, id],
                     )?;
                     store::add_event(connection, id, "error", &text, self.now())?;
-                    Ok(())
+                    self.tell_if_quiet_ended(connection, quiet_parent)
                 });
             }
             self.changed("sessions");
@@ -865,21 +1324,70 @@ impl App {
         Ok(value)
     }
 
+    fn first_mate_running(&self) -> bool {
+        let running = self.with_db(|connection| {
+            Ok(connection.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM sessions WHERE {} AND closed = 0 AND first_mate = 1)",
+                    store::RUNNING_SQL
+                ),
+                [],
+                |row| row.get::<_, bool>(0),
+            )?)
+        });
+        matches!(running, Ok(true))
+    }
+
+    fn mark_gone_worker(&self, connection: &Connection, row: &SessionRow) -> Outcome<bool> {
+        let had_time_to_show = row
+            .started_at
+            .is_some_and(|started_at| self.now() - started_at > GONE_AFTER_SECS);
+        if row.parent_id.is_none() || row.state.as_deref() == Some("gone") || !had_time_to_show {
+            return Ok(false);
+        }
+        let quiet_parent = store::parent_of_busy_worker(connection, row.id)?;
+        connection.execute(
+            "UPDATE sessions SET state = 'gone' WHERE id = ?1",
+            params![row.id],
+        )?;
+        self.tell_if_quiet_ended(connection, quiet_parent)?;
+        Ok(true)
+    }
+
     pub(crate) async fn poll_herdr(&self) {
         let herdr = self.inner.deps.herdr.clone();
-        let Ok(Ok(agents)) = tokio::task::spawn_blocking(move || herdr.agent_list()).await else {
+        let Ok(Ok(task_agents)) = tokio::task::spawn_blocking(move || herdr.agent_list()).await
+        else {
             return;
+        };
+        let mate_agents: Vec<AgentInfo> = if !self.mate_has_own_herdr() {
+            task_agents.clone()
+        } else if !self.first_mate_running() {
+            Vec::new()
+        } else {
+            let mate_herdr = self.inner.mate_herdr.clone();
+            match tokio::task::spawn_blocking(move || mate_herdr.agent_list()).await {
+                Ok(Ok(agents)) => agents,
+                _ => Vec::new(),
+            }
         };
         let any_change = self.with_db(|connection| {
             let mut any_change = false;
             let rows = store::sessions_where(
                 connection,
-                "WHERE started_at IS NOT NULL AND phase != 'done'",
+                &format!("WHERE {} AND closed = 0", store::RUNNING_SQL),
                 &[],
             )?;
             for row in rows {
                 let Some(pane) = &row.pane_id else { continue };
+                let agents = if row.first_mate {
+                    &mate_agents
+                } else {
+                    &task_agents
+                };
                 let Some(agent) = agents.iter().find(|candidate| &candidate.pane_id == pane) else {
+                    any_change |= self.mark_gone_worker(connection, &row)?;
+                    any_change |= self.end_second_run(connection, &row, None)?;
                     continue;
                 };
                 let state = match agent.state {
@@ -891,14 +1399,19 @@ impl App {
                 };
                 if row.state.as_deref() != Some(state) {
                     connection.execute(
-                        "UPDATE sessions SET state = ?1 WHERE id = ?2",
-                        params![state, row.id],
+                        "UPDATE sessions SET state = ?1, active_at = ?3 WHERE id = ?2",
+                        params![state, row.id, self.now()],
                     )?;
                     any_change = true;
                 }
+                any_change |= self.start_second_run(connection, &row, agent.state)?;
+                any_change |= self.end_second_run(connection, &row, Some(agent.state))?;
                 let blocked = agent.state == AgentState::Blocked;
                 match (blocked, row.waiting_source.as_deref()) {
-                    (true, None) => {
+                    (true, None | Some("notify"))
+                        if row.waiting_source.is_none()
+                            || !store::waiting_is_shown(connection, row.id)? =>
+                    {
                         self.set_waiting(connection, &row, Some(Wait::Herdr))?;
                         any_change = true;
                     }
@@ -916,6 +1429,53 @@ impl App {
         }
     }
 
+    fn idle_final_sessions(&self, cutoff: i64) -> Outcome<Vec<(i64, bool, Option<String>)>> {
+        self.with_db(|connection| {
+            let mut statement = connection.prepare(IDLE_FINAL_SQL)?;
+            let rows = statement
+                .query_map(params![cutoff], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub(crate) async fn sweep_idle_final(&self) {
+        let cutoff = self.now() - self.inner.config.final_idle_secs;
+        let Ok(idle) = self.idle_final_sessions(cutoff) else {
+            return;
+        };
+        if idle.is_empty() {
+            return;
+        }
+        let herdr = self.inner.deps.herdr.clone();
+        let Ok(Ok(agents)) = tokio::task::spawn_blocking(move || herdr.agent_list()).await else {
+            return;
+        };
+        for (id, _, _) in idle {
+            let _guard = self.inner.tick_lock.lock().await;
+            let cutoff = self.now() - self.inner.config.final_idle_secs;
+            let Ok(still_idle) = self.idle_final_sessions(cutoff) else {
+                continue;
+            };
+            let Some((_, working, pane)) =
+                still_idle.into_iter().find(|(other, _, _)| *other == id)
+            else {
+                continue;
+            };
+            let agent_alive = pane
+                .as_deref()
+                .is_some_and(|pane| agents.iter().any(|agent| agent.pane_id == pane));
+            if working && agent_alive {
+                continue;
+            }
+            if let Err(fail) = self.mark_done_locked(id).await {
+                eprintln!("tb: auto done of session {id} failed: {fail:?}");
+            }
+        }
+    }
+
     pub(crate) async fn sweep_idle_pages(&self) {
         let cutoff = self.now() - self.inner.config.page_idle_secs;
         let idle = self.with_db(|connection| {
@@ -930,41 +1490,64 @@ impl App {
         });
         let Ok(idle) = idle else { return };
         for (id, path) in idle {
-            let dest = self
-                .inner
-                .config
-                .data_dir
-                .join("pages")
-                .join(format!("{id}.html"));
-            let lavish = self.inner.deps.lavish.clone();
-            let page = PathBuf::from(&path);
-            let saved_to = dest.clone();
-            let result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-                lavish.export(&page, &saved_to)?;
-                lavish.end(&page)
-            })
-            .await;
-            if matches!(result, Ok(Ok(()))) {
-                let _ = self.with_db(|connection| {
-                    connection.execute(
-                        "UPDATE pages SET state = 'saved', saved_path = ?1 WHERE id = ?2",
-                        params![dest.display().to_string(), id],
-                    )?;
-                    Ok(())
-                });
-                self.changed("sessions");
-            } else {
-                let _ = self.with_db(|connection| {
-                    connection.execute(
-                        "UPDATE pages SET tries = tries + 1,
-                         state = CASE WHEN tries + 1 >= ?1 THEN 'failed' ELSE state END
-                         WHERE id = ?2",
-                        params![PAGE_SAVE_TRIES, id],
-                    )?;
-                    Ok(())
-                });
-                self.changed("sessions");
+            self.save_page(id, path).await;
+        }
+    }
+
+    async fn save_live_pages_of_session(&self, session_id: i64) {
+        let live = self.with_db(|connection| {
+            let mut statement = connection
+                .prepare("SELECT id, path FROM pages WHERE state = 'live' AND session_id = ?1")?;
+            let rows = statement
+                .query_map(params![session_id], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        });
+        let Ok(live) = live else { return };
+        for (id, path) in live {
+            self.save_page(id, path).await;
+        }
+    }
+
+    async fn save_page(&self, id: i64, path: String) {
+        let dest = self
+            .inner
+            .config
+            .data_dir
+            .join("pages")
+            .join(format!("{id}.html"));
+        let lavish = self.inner.deps.lavish.clone();
+        let page = PathBuf::from(&path);
+        let saved_to = dest.clone();
+        let result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            lavish.export(&page, &saved_to)?;
+            lavish.end(&page)
+        })
+        .await;
+        if matches!(result, Ok(Ok(()))) {
+            let updated = self.with_db(|connection| {
+                Ok(connection.execute(
+                    "UPDATE pages SET state = 'saved', saved_path = ?1 WHERE id = ?2",
+                    params![dest.display().to_string(), id],
+                )?)
+            });
+            if matches!(updated, Ok(0)) {
+                let _ = std::fs::remove_file(&dest);
             }
+            self.changed("sessions");
+        } else {
+            let _ = self.with_db(|connection| {
+                connection.execute(
+                    "UPDATE pages SET tries = tries + 1,
+                     state = CASE WHEN tries + 1 >= ?1 THEN 'failed' ELSE state END
+                     WHERE id = ?2",
+                    params![PAGE_SAVE_TRIES, id],
+                )?;
+                Ok(())
+            });
+            self.changed("sessions");
         }
     }
 }

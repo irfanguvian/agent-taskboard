@@ -8,8 +8,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use tb::herdr::{AgentInfo, AgentState, Herdr, StartOutcome, Worktree};
-use tb::system::{Clock, Lavish, MemoryProbe, Notifier};
+use tb::herdr::{AgentInfo, AgentState, Herdr, HerdrPane, PromptOutcome, StartOutcome, Worktree};
+use tb::system::{Clock, Lavish, MemoryProbe, Notifier, ProcessRow, ProcessTable};
 use tb::{App, Config, Deps};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,9 +39,15 @@ pub enum Call {
     WaitIdle {
         name: String,
     },
+    WaitWorking {
+        name: String,
+    },
     Prompt {
         name: String,
         text: String,
+    },
+    WorkspaceClose {
+        workspace: String,
     },
 }
 
@@ -56,6 +62,14 @@ pub struct FakeHerdr {
     pub busy_starts: Mutex<u32>,
     pub fail_start_once: Mutex<Option<String>>,
     pub fail_prompt_once: Mutex<Option<String>>,
+    pub screen_text: Mutex<Option<String>>,
+    pub fail_close: Mutex<Option<String>>,
+    pub shell_pids: Mutex<std::collections::HashMap<String, u32>>,
+    pub start_delay: Mutex<Option<std::time::Duration>>,
+    pub panes: Mutex<Vec<HerdrPane>>,
+    pub terminals: Mutex<std::collections::HashMap<String, String>>,
+    pub prompt_outcomes: Mutex<Vec<PromptOutcome>>,
+    pub wait_working_results: Mutex<Vec<bool>>,
 }
 
 impl FakeHerdr {
@@ -81,6 +95,25 @@ impl FakeHerdr {
                 _ => None,
             })
             .collect()
+    }
+
+    pub fn set_panes(&self, panes: &[(&str, &str, &str, AgentState)]) {
+        *self.panes.lock().unwrap() = panes
+            .iter()
+            .map(|(pane, cwd, title, state)| HerdrPane {
+                pane_id: pane.to_string(),
+                cwd: cwd.to_string(),
+                title: title.to_string(),
+                state: *state,
+            })
+            .collect();
+    }
+
+    pub fn set_terminal(&self, pane: &str, terminal: &str) {
+        self.terminals
+            .lock()
+            .unwrap()
+            .insert(pane.to_string(), terminal.to_string());
     }
 
     pub fn set_agent(&self, name: &str, pane: &str, state: AgentState) {
@@ -132,7 +165,12 @@ impl Herdr for FakeHerdr {
             name: name.to_string(),
             lines,
         });
-        Ok(format!("screen of {name}"))
+        Ok(self
+            .screen_text
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| format!("screen of {name}")))
     }
 
     fn agent_start(
@@ -146,6 +184,10 @@ impl Herdr for FakeHerdr {
             pane: pane_id.to_string(),
             args: claude_args.to_vec(),
         });
+        let delay = *self.start_delay.lock().unwrap();
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
+        }
         {
             let mut busy = self.busy_starts.lock().unwrap();
             if *busy > 0 {
@@ -191,12 +233,106 @@ impl Herdr for FakeHerdr {
         Ok(())
     }
 
+    fn agent_prompt_until_working(&self, name: &str, text: &str) -> anyhow::Result<PromptOutcome> {
+        self.agent_prompt(name, text)?;
+        let mut outcomes = self.prompt_outcomes.lock().unwrap();
+        if outcomes.is_empty() {
+            Ok(PromptOutcome::Working)
+        } else {
+            Ok(outcomes.remove(0))
+        }
+    }
+
+    fn agent_wait_working(&self, name: &str) -> anyhow::Result<bool> {
+        self.calls.lock().unwrap().push(Call::WaitWorking {
+            name: name.to_string(),
+        });
+        let mut results = self.wait_working_results.lock().unwrap();
+        if results.is_empty() {
+            Ok(true)
+        } else {
+            Ok(results.remove(0))
+        }
+    }
+
     fn agent_list(&self) -> anyhow::Result<Vec<AgentInfo>> {
         Ok(self.agents.lock().unwrap().clone())
     }
 
     fn attach_command(&self, _name: &str) -> Vec<String> {
         self.attach.lock().unwrap().clone()
+    }
+
+    fn workspace_close(&self, workspace_id: &str) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push(Call::WorkspaceClose {
+            workspace: workspace_id.to_string(),
+        });
+        if let Some(message) = self.fail_close.lock().unwrap().clone() {
+            return Err(anyhow::anyhow!(message));
+        }
+        Ok(())
+    }
+
+    fn pane_list(&self) -> anyhow::Result<Vec<HerdrPane>> {
+        Ok(self.panes.lock().unwrap().clone())
+    }
+
+    fn pane_terminals(&self) -> anyhow::Result<std::collections::HashMap<String, String>> {
+        Ok(self.terminals.lock().unwrap().clone())
+    }
+
+    fn shell_pid(&self, pane_id: &str) -> anyhow::Result<u32> {
+        self.shell_pids
+            .lock()
+            .unwrap()
+            .get(pane_id)
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("no pane {pane_id}"))
+    }
+}
+
+#[derive(Default)]
+pub struct FakeProcesses {
+    pub rows: Mutex<Vec<ProcessRow>>,
+    pub reads: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeProcesses {
+    pub fn set(&self, rows: &[(u32, u32, u64)]) {
+        *self.rows.lock().unwrap() = rows
+            .iter()
+            .map(|(pid, ppid, rss_kb)| ProcessRow {
+                pid: *pid,
+                ppid: *ppid,
+                rss_kb: *rss_kb,
+                elapsed_secs: None,
+                command: String::new(),
+            })
+            .collect();
+    }
+
+    pub fn set_commands(&self, rows: &[(u32, u32, u64, &str)]) {
+        *self.rows.lock().unwrap() = rows
+            .iter()
+            .map(|(pid, ppid, rss_kb, command)| ProcessRow {
+                pid: *pid,
+                ppid: *ppid,
+                rss_kb: *rss_kb,
+                elapsed_secs: None,
+                command: command.to_string(),
+            })
+            .collect();
+    }
+
+    pub fn read_count(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+}
+
+impl ProcessTable for FakeProcesses {
+    fn rows(&self) -> anyhow::Result<Vec<ProcessRow>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        Ok(self.rows.lock().unwrap().clone())
     }
 }
 
@@ -263,26 +399,46 @@ pub struct TestApp {
     pub notifier: Arc<FakeNotifier>,
     pub lavish: Arc<FakeLavish>,
     pub clock: Arc<FakeClock>,
+    pub processes: Arc<FakeProcesses>,
     pub dir: tempfile::TempDir,
 }
 
 pub fn test_app() -> TestApp {
+    test_app_with(|_| {})
+}
+
+pub fn test_app_split() -> (TestApp, Arc<FakeHerdr>) {
+    let mate = Arc::new(FakeHerdr::default());
+    (build_test_app(|_| {}, Some(mate.clone())), mate)
+}
+
+pub fn test_app_with(edit: impl FnOnce(&mut Config)) -> TestApp {
+    build_test_app(edit, None)
+}
+
+fn build_test_app(edit: impl FnOnce(&mut Config), mate: Option<Arc<FakeHerdr>>) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let herdr = Arc::new(FakeHerdr::default());
     let memory = Arc::new(FakeMemory(AtomicU8::new(40)));
     let notifier = Arc::new(FakeNotifier::default());
     let lavish = Arc::new(FakeLavish::default());
     let clock = Arc::new(FakeClock(AtomicI64::new(1_000_000)));
+    let processes = Arc::new(FakeProcesses::default());
     let mut config = Config::new(dir.path());
     config.start_retry_wait = std::time::Duration::ZERO;
+    edit(&mut config);
     let deps = Deps {
         herdr: herdr.clone(),
         memory: memory.clone(),
         lavish: lavish.clone(),
         notifier: notifier.clone(),
         clock: clock.clone(),
+        processes: processes.clone(),
     };
-    let app = App::new(config, deps).unwrap();
+    let app = match mate {
+        Some(mate) => App::with_mate_herdr(config, deps, mate).unwrap(),
+        None => App::new(config, deps).unwrap(),
+    };
     TestApp {
         app,
         herdr,
@@ -290,6 +446,7 @@ pub fn test_app() -> TestApp {
         notifier,
         lavish,
         clock,
+        processes,
         dir,
     }
 }
@@ -297,6 +454,10 @@ pub fn test_app() -> TestApp {
 impl TestApp {
     pub fn set_free(&self, percent: u8) {
         self.memory.0.store(percent, Ordering::SeqCst);
+    }
+
+    pub fn set_now(&self, secs: i64) {
+        self.clock.0.store(secs, Ordering::SeqCst);
     }
 
     pub fn advance(&self, secs: i64) {

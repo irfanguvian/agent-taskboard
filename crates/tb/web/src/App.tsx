@@ -1,13 +1,65 @@
 import { useEffect, useRef, useState } from "react";
 import Board from "./Board";
 import Detail from "./Detail";
-import GroupRail from "./GroupRail";
+import GroupsDialog from "./GroupsDialog";
+import HerdrPanes from "./HerdrPanes";
 import History from "./History";
-import NewSessionSheet from "./NewSessionSheet";
-import { Icon } from "./icons";
-import { Group, Job, Session, Status, getJson, startFirstMate, withGroup } from "./api";
+import MatePopup from "./MatePopup";
+import NeedsYou from "./NeedsYou";
+import NewSheet from "./NewSheet";
+import Pages from "./Pages";
+import Reminders from "./Reminders";
+import Toolbar, { Tab } from "./Toolbar";
+import {
+  FirstMateInfo,
+  Group,
+  HerdrPane,
+  Job,
+  PageEntry,
+  Reminder,
+  Session,
+  Status,
+  getJson,
+  getQueuePositions,
+  sendRequest,
+  withGroup,
+} from "./api";
 
-type Tab = "board" | "history";
+type Dialog = "new" | "groups" | null;
+
+type Part = "board" | "mate" | "reminders" | "herdr" | "history" | "pages";
+
+const ALL_PARTS: Part[] = ["board", "mate", "reminders", "herdr", "history", "pages"];
+
+const PARTS_BY_TOPIC = new Map<string, Part[]>([
+  ["sessions", ["board", "mate", "history", "pages"]],
+  ["groups", ["board", "history", "pages"]],
+  ["herdr", ["herdr"]],
+  ["reminders", ["reminders"]],
+  ["updates", ["mate"]],
+]);
+
+const EVENT_WAIT_MS = 100;
+
+function isSessionInGroup(session: Session, groupId: number): boolean {
+  return session.group_id === groupId || (session.workers ?? []).some((worker) => worker.group_id === groupId);
+}
+
+function isPaneInGroup(pane: HerdrPane, group: Group | null): boolean {
+  if (group === null) return false;
+  return group.folders.some((folder) => {
+    const name = folder.split("/").filter(Boolean).pop();
+    return (
+      pane.cwd === folder ||
+      pane.cwd.startsWith(`${folder}/`) ||
+      (name !== undefined && pane.cwd.includes(`/.herdr/worktrees/${name}/`))
+    );
+  });
+}
+
+function getPartsOfTopic(topic: unknown): Part[] {
+  return (typeof topic === "string" ? PARTS_BY_TOPIC.get(topic) : undefined) ?? ALL_PARTS;
+}
 
 function getDocumentTitle(waiting: number): string {
   return waiting > 0 ? `(${waiting}) Taskboard` : "Taskboard";
@@ -19,177 +71,299 @@ export default function App() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [historySessions, setHistorySessions] = useState<Session[]>([]);
+  const [pages, setPages] = useState<PageEntry[] | null>(null);
+  const [pagesFailure, setPagesFailure] = useState<string | null>(null);
+  const [firstMate, setFirstMate] = useState<FirstMateInfo | null>(null);
+  const [reminders, setReminders] = useState<Reminder[] | null>([]);
+  const [herdrPanes, setHerdrPanes] = useState<HerdrPane[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+  const [openedSession, setOpenedSession] = useState<Session | null>(null);
   const [tab, setTab] = useState<Tab>("board");
-  const [isCreating, setIsCreating] = useState(false);
-  const [refreshCount, setRefreshCount] = useState(0);
+  const [dialog, setDialog] = useState<Dialog>(null);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  const newSessionButton = useRef<HTMLButtonElement>(null);
+  const [updatesVersion, setUpdatesVersion] = useState(0);
+  const latestOpen = useRef(0);
+
+  const isMounted = useRef(true);
+  const latestLoads = useRef<Record<Part, number>>({ board: 0, mate: 0, reminders: 0, herdr: 0, history: 0, pages: 0 });
+  const shown = useRef({ tab, selectedGroupId, openedSessionId: openedSession?.id ?? null });
+  shown.current = { tab, selectedGroupId, openedSessionId: openedSession?.id ?? null };
+
+  function startLoad(part: Part): number {
+    latestLoads.current[part] += 1;
+    return latestLoads.current[part];
+  }
+
+  function isLatestLoad(part: Part, load: number): boolean {
+    return isMounted.current && latestLoads.current[part] === load;
+  }
+
+  async function loadOpenedSession(liveSessions: Session[], boardLoad: number) {
+    const openedSessionId = shown.current.openedSessionId;
+    if (openedSessionId === null || liveSessions.some((session) => session.id === openedSessionId)) return;
+    const fresh = await getJson<Session>(`/api/sessions/${openedSessionId}`).catch(() => null);
+    if (fresh === null || fresh.id !== openedSessionId) return;
+    if (isLatestLoad("board", boardLoad) && shown.current.openedSessionId === openedSessionId) setOpenedSession(fresh);
+  }
+
+  async function loadBoard() {
+    const load = startLoad("board");
+    try {
+      const [nextStatus, nextSessions, nextGroups, nextJobs] = await Promise.all([
+        getJson<Status>("/api/status"),
+        getJson<Session[]>("/api/sessions?live=1"),
+        getJson<Group[]>("/api/groups"),
+        getJson<Job[]>("/api/jobs?live=1"),
+      ]);
+      if (!isLatestLoad("board", load)) return;
+      setStatus(nextStatus);
+      setSessions(nextSessions);
+      setGroups(nextGroups);
+      setJobs(nextJobs);
+      setLoadFailure(null);
+      await loadOpenedSession(nextSessions, load);
+    } catch (error) {
+      if (isLatestLoad("board", load)) setLoadFailure(error instanceof Error ? error.message : "Could not load the board");
+    }
+  }
+
+  function loadFirstMate() {
+    const load = startLoad("mate");
+    getJson<FirstMateInfo>("/api/firstmate")
+      .then((next) => isLatestLoad("mate", load) && setFirstMate(next))
+      .catch(() => isLatestLoad("mate", load) && setFirstMate(null));
+  }
+
+  function loadReminders() {
+    const load = startLoad("reminders");
+    getJson<Reminder[]>("/api/reminders")
+      .then((next) => isLatestLoad("reminders", load) && setReminders(next))
+      .catch(() => isLatestLoad("reminders", load) && setReminders(null));
+  }
+
+  function loadHerdrPanes() {
+    const load = startLoad("herdr");
+    getJson<HerdrPane[]>("/api/herdr")
+      .then((next) => isLatestLoad("herdr", load) && setHerdrPanes(next))
+      .catch(() => isLatestLoad("herdr", load) && setHerdrPanes([]));
+  }
+
+  function loadHistory() {
+    const load = startLoad("history");
+    if (shown.current.tab !== "history") return;
+    getJson<Session[]>(withGroup("/api/history", shown.current.selectedGroupId))
+      .then((nextHistory) => {
+        if (isLatestLoad("history", load)) setHistorySessions(nextHistory);
+      })
+      .catch((error) => {
+        if (isLatestLoad("history", load)) setLoadFailure(error instanceof Error ? error.message : "Could not load the history");
+      });
+  }
+
+  function loadPages() {
+    const load = startLoad("pages");
+    if (shown.current.tab !== "pages") return;
+    getJson<PageEntry[]>("/api/pages")
+      .then((nextPages) => {
+        if (!isLatestLoad("pages", load)) return;
+        setPages(nextPages);
+        setPagesFailure(null);
+      })
+      .catch((error) => {
+        if (isLatestLoad("pages", load)) setPagesFailure(error instanceof Error ? error.message : "Could not load the pages");
+      });
+  }
+
+  function loadParts(parts: Iterable<Part>) {
+    const loaders: Record<Part, () => void> = {
+      board: loadBoard,
+      mate: loadFirstMate,
+      reminders: loadReminders,
+      herdr: loadHerdrPanes,
+      history: loadHistory,
+      pages: loadPages,
+    };
+    for (const part of new Set(parts)) loaders[part]();
+  }
 
   function refresh() {
-    setRefreshCount((count) => count + 1);
+    loadParts(ALL_PARTS);
   }
 
   useEffect(() => {
-    let isStale = false;
-    async function loadBoard() {
-      try {
-        const [nextStatus, nextSessions, nextGroups, nextJobs] = await Promise.all([
-          getJson<Status>("/api/status"),
-          getJson<Session[]>(withGroup("/api/sessions", selectedGroupId)),
-          getJson<Group[]>("/api/groups"),
-          getJson<Job[]>("/api/jobs"),
-        ]);
-        if (isStale) return;
-        setStatus(nextStatus);
-        setSessions(nextSessions);
-        setGroups(nextGroups);
-        setJobs(nextJobs);
-        setLoadFailure(null);
-      } catch (error) {
-        if (!isStale) setLoadFailure(error instanceof Error ? error.message : "Could not load the board");
-      }
-    }
-    loadBoard();
+    isMounted.current = true;
+    refresh();
     return () => {
-      isStale = true;
+      isMounted.current = false;
     };
-  }, [selectedGroupId, refreshCount]);
+  }, []);
 
   useEffect(() => {
-    if (tab !== "history") return;
-    let isStale = false;
-    getJson<Session[]>(withGroup("/api/history", selectedGroupId))
-      .then((nextHistory) => {
-        if (!isStale) setHistorySessions(nextHistory);
-      })
-      .catch((error) => {
-        if (!isStale) setLoadFailure(error instanceof Error ? error.message : "Could not load the history");
-      });
-    return () => {
-      isStale = true;
-    };
-  }, [tab, selectedGroupId, refreshCount]);
+    loadHistory();
+  }, [tab, selectedGroupId]);
+
+  useEffect(() => {
+    loadPages();
+  }, [tab]);
 
   useEffect(() => {
     const events = new EventSource("/api/events");
+    const waitingParts = new Set<Part>();
+    let waitTimer: ReturnType<typeof setTimeout> | null = null;
     let hasOpened = false;
-    events.addEventListener("changed", refresh);
+    function loadWaitingParts() {
+      waitTimer = null;
+      const parts = [...waitingParts];
+      waitingParts.clear();
+      loadParts(parts);
+    }
+    events.addEventListener("changed", (event: MessageEvent) => {
+      if (event.data === "updates" || !PARTS_BY_TOPIC.has(event.data)) setUpdatesVersion((version) => version + 1);
+      for (const part of getPartsOfTopic(event.data)) waitingParts.add(part);
+      if (waitTimer === null) waitTimer = setTimeout(loadWaitingParts, EVENT_WAIT_MS);
+    });
     events.addEventListener("open", () => {
       if (hasOpened) refresh();
       hasOpened = true;
     });
-    return () => events.close();
+    return () => {
+      if (waitTimer !== null) clearTimeout(waitTimer);
+      events.close();
+    };
   }, []);
 
   useEffect(() => {
     document.title = getDocumentTitle(status?.waiting ?? 0);
   }, [status?.waiting]);
 
-  function closeNewSession() {
-    setIsCreating(false);
-    newSessionButton.current?.focus();
+  function openSession(session: Session | null) {
+    latestOpen.current += 1;
+    setOpenedSession(session);
   }
 
-  async function openFirstMate() {
-    const mate = await startFirstMate();
-    if (typeof mate === "string") {
-      setLoadFailure(mate);
+  async function openCard(session: Session) {
+    const open = (latestOpen.current += 1);
+    if (session.orchestrator && session.stopped && !session.paused && session.phase !== "done") {
+      const error = await sendRequest(`/api/sessions/${session.id}/resume`, "POST");
+      if (error !== null) setLoadFailure(error);
+      refresh();
+    }
+    if (isMounted.current && latestOpen.current === open) setOpenedSession(session);
+  }
+
+  async function resumePausedSession(id: number) {
+    const error = await sendRequest(`/api/sessions/${id}/resume`, "POST");
+    if (error === null) {
+      refresh();
       return;
     }
-    setTab("board");
-    setSelectedGroupId(null);
-    setSelectedSessionId(mate.id);
-    refresh();
+    await loadBoard();
+    setLoadFailure(error);
+  }
+
+  async function openSessionById(id: number) {
+    const known = sessions.find((session) => session.id === id);
+    if (known) {
+      openSession(known);
+      return;
+    }
+    const open = (latestOpen.current += 1);
+    const fresh = await getJson<Session>(`/api/sessions/${id}`).catch(() => null);
+    if (fresh !== null && isMounted.current && latestOpen.current === open) setOpenedSession(fresh);
   }
 
   function handleCreated() {
-    closeNewSession();
+    setDialog(null);
     refresh();
   }
 
-  const selectedSession = sessions.find((session) => session.id === selectedSessionId);
+  function handleGroupGone(groupId: number) {
+    if (selectedGroupId === groupId) setSelectedGroupId(null);
+    refresh();
+  }
+
   const groupNames = new Map(groups.map((group) => [group.id, group.name]));
-  const isRamLow = status !== null && status.ram_free_percent < status.min_free_percent;
+  const filterGroups = groups.filter((group) => (group.mate_sessions ?? 0) === 0 || (group.task_sessions ?? 0) > 0);
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
+  const selectedGroup = groups.find((group) => group.id === selectedGroupId) ?? null;
+  const visibleSessions = sessions.filter(
+    (session) =>
+      (!session.parent || !sessionsById.has(session.parent.id)) &&
+      (selectedGroupId === null || isSessionInGroup(session, selectedGroupId)),
+  );
+  const visibleHerdrPanes =
+    selectedGroupId === null ? herdrPanes : herdrPanes.filter((pane) => isPaneInGroup(pane, selectedGroup));
+  const shownSession =
+    openedSession === null ? null : (sessions.find((session) => session.id === openedSession.id) ?? openedSession);
+  const waitingSessions = sessions.filter(
+    (session) => session.waiting && (selectedGroupId === null || session.group_id === selectedGroupId),
+  );
+  const visiblePages = selectedGroup === null ? pages : (pages?.filter((page) => page.group === selectedGroup.name) ?? null);
+  const mateUpdates = firstMate?.updates ?? [];
 
   return (
     <div className="shell">
-      <GroupRail groups={groups} selectedGroupId={selectedGroupId} onSelect={setSelectedGroupId} onChanged={refresh} />
-      <main className="main">
-        <header className="toolbar">
-          <h1 className="t-large-title tb-title">{tab === "board" ? "Board" : "History"}</h1>
-          {status && (
-            <ul className="stats" aria-label="Capacity">
-              <li className={`pill ${isRamLow ? "hue-rose" : "hue-gray"}`}>RAM free {status.ram_free_percent}%</li>
-              <li className="pill hue-gray">
-                Running {status.running}/{status.max_running}
-              </li>
-              <li className="pill hue-gray">Queue {status.queued}</li>
-            </ul>
-          )}
-          <div className="seg" role="tablist" aria-label="View">
-            <button
-              type="button"
-              role="tab"
-              data-testid="tab-board"
-              aria-selected={tab === "board"}
-              onClick={() => setTab("board")}
-            >
-              Board
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-testid="tab-history"
-              aria-selected={tab === "history"}
-              onClick={() => setTab("history")}
-            >
-              History
-            </button>
-          </div>
-          <button type="button" className="btn btn-gray" onClick={openFirstMate}>
-            First mate
-          </button>
-          <button type="button" className="btn" ref={newSessionButton} onClick={() => setIsCreating(true)}>
-            <Icon name="plus" />
-            New session
-          </button>
-        </header>
+      <Toolbar
+        status={status}
+        groups={filterGroups}
+        selectedGroupId={selectedGroupId}
+        tab={tab}
+        onSelectGroup={setSelectedGroupId}
+        onSelectTab={setTab}
+        onEditGroups={() => setDialog("groups")}
+        onNew={() => setDialog("new")}
+      />
 
-        <div className="page">
-          {loadFailure !== null && (
-            <p className="err" role="alert">
-              {loadFailure}
-            </p>
-          )}
-          {tab === "board" ? (
-            <>
-              <Board
-                sessions={sessions}
-                groups={groups}
-                jobs={jobs}
-                selectedSessionId={selectedSessionId}
-                onSelect={setSelectedSessionId}
-              />
-              {selectedSession && (
-                <Detail
-                  session={selectedSession}
-                  groupName={groupNames.get(selectedSession.group_id) ?? ""}
-                  onChanged={refresh}
-                />
-              )}
-            </>
-          ) : (
-            <History sessions={historySessions} groups={groups} />
-          )}
-        </div>
+      <main className="page">
+        {loadFailure !== null && (
+          <p className="err" role="alert">
+            {loadFailure}
+          </p>
+        )}
+        {tab === "board" && waitingSessions.length > 0 && (
+          <NeedsYou sessions={waitingSessions} groupNames={groupNames} onOpenSession={openSessionById} />
+        )}
+        {tab === "board" && (
+          <Board
+            sessions={visibleSessions}
+            groups={groups}
+            jobs={jobs}
+            queuePositions={getQueuePositions(sessions)}
+            sessionsById={sessionsById}
+            onSelect={openCard}
+            onOpenSession={openSessionById}
+            onResume={resumePausedSession}
+          />
+        )}
+        {tab === "board" && visibleHerdrPanes.length > 0 && <HerdrPanes panes={visibleHerdrPanes} />}
+        {tab === "pages" && <Pages pages={visiblePages} failure={pagesFailure} onOpenSession={openSessionById} />}
+        {tab === "reminders" && <Reminders reminders={reminders} onChanged={refresh} />}
+        {tab === "history" && <History sessions={historySessions} groups={groups} onOpen={openSession} onChanged={refresh} />}
       </main>
-      {isCreating && (
-        <NewSessionSheet
-          folders={groups.flatMap((group) => group.folders)}
-          onClose={closeNewSession}
-          onCreated={handleCreated}
+
+      <MatePopup firstMate={firstMate} onSent={loadFirstMate} />
+
+      {shownSession && (
+        <Detail
+          session={shownSession}
+          sessionsById={sessionsById}
+          groupName={groupNames.get(shownSession.group_id) ?? ""}
+          mateUpdates={mateUpdates}
+          updatesVersion={updatesVersion}
+          onOpenSession={openSessionById}
+          onChanged={refresh}
+          onClose={() => openSession(null)}
+        />
+      )}
+      {dialog === "new" && (
+        <NewSheet onClose={() => setDialog(null)} onCreated={handleCreated} />
+      )}
+      {dialog === "groups" && (
+        <GroupsDialog
+          groups={groups}
+          onChanged={refresh}
+          onGone={handleGroupGone}
+          onClose={() => setDialog(null)}
         />
       )}
     </div>

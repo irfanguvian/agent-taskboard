@@ -18,6 +18,57 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> i64;
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessRow {
+    pub pid: u32,
+    pub ppid: u32,
+    pub rss_kb: u64,
+    pub elapsed_secs: Option<i64>,
+    pub command: String,
+}
+
+pub trait ProcessTable: Send + Sync {
+    fn rows(&self) -> anyhow::Result<Vec<ProcessRow>>;
+}
+
+pub struct PsTable;
+
+impl ProcessTable for PsTable {
+    fn rows(&self) -> anyhow::Result<Vec<ProcessRow>> {
+        let output = Command::new("ps")
+            .args(["-A", "-ww", "-o", "pid=,ppid=,rss=,etime=,command="])
+            .output()?;
+        if !output.status.success() {
+            anyhow::bail!("ps failed");
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                Some(ProcessRow {
+                    pid: fields.next()?.parse().ok()?,
+                    ppid: fields.next()?.parse().ok()?,
+                    rss_kb: fields.next()?.parse().ok()?,
+                    elapsed_secs: parse_elapsed(fields.next()?),
+                    command: fields.collect::<Vec<_>>().join(" "),
+                })
+            })
+            .collect())
+    }
+}
+
+pub fn parse_elapsed(text: &str) -> Option<i64> {
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<i64>().ok()?, clock),
+        None => (0, text),
+    };
+    let mut seconds = 0;
+    for part in clock.split(':') {
+        seconds = seconds * 60 + part.parse::<i64>().ok()?;
+    }
+    Some(days * 86_400 + seconds)
+}
+
 pub struct SystemClock;
 
 impl Clock for SystemClock {

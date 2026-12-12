@@ -34,6 +34,13 @@ pub fn spawn_background(app: &App) {
             sweeper.sweep_pages().await;
         }
     });
+    let copier = app.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            copier.copy_lavish_pages().await;
+        }
+    });
 }
 
 pub async fn serve(app: App, port: u16) -> anyhow::Result<()> {

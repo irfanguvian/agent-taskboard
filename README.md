@@ -1,6 +1,8 @@
-# taskboard
+# agent-taskboard
 
 A local board for running many Claude Code sessions in parallel on one Mac.
+
+<p align="center"><img src="docs/media/agent-taskboard.svg" alt="Animation: you give the First mate one job, it splits the job into parts, you approve once, and each part runs as its own Claude Code session in a herdr pane while its card moves from Backlog to Final" width="100%"></p>
 
 `tb` is one small Rust binary. It starts each task as a normal, interactive `claude` session in its own herdr pane and git worktree. It tracks every session's phase through Claude Code hooks, and serves a board where you can watch and type into each session's live terminal. A **First mate** session splits a bigger job into parallel parts, files them on the board, and reports when they are done.
 
@@ -18,6 +20,28 @@ flowchart LR
   T --> D[(SQLite)]
 ```
 
+## Before you start
+
+You need these on your Mac. tb only runs them; it does not install them for you.
+
+- [ ] **macOS.** tb reads free RAM with `sysctl`, plays alerts with `afplay`, and opens pages with `open`.
+- [ ] **[Claude Code](https://github.com/anthropics/claude-code)** (the `claude` CLI), logged in. Every session is a real `claude`.
+- [ ] **[herdr](https://herdr.dev)** ([source](https://github.com/ogulcancelik/herdr)), the terminal workspace that holds each session's pane: `brew install herdr`.
+- [ ] **git.** Each part gets its own worktree and `tb/<id>-<title>` branch.
+- [ ] **[Rust](https://rustup.rs)** (stable, edition 2024) to build `tb`.
+- [ ] **[Node.js](https://nodejs.org) 20+ and npm** to build the board UI. `npx` also runs `lavish-axi` for review pages.
+- [ ] **[lavish-axi](https://github.com/kunchenguid/lavish-axi)** (optional, run through `npx`): the plan and verdict pages that the First mate shows you.
+- [ ] **[gitleaks](https://github.com/gitleaks/gitleaks)** (only if you contribute): the pre-push leak gate uses it.
+
+## Skills
+
+Sessions are plain Claude Code, so they use whatever skills you have in `~/.claude/skills`. tb itself asks for two:
+
+| Skill | Used for | Where to get it |
+|---|---|---|
+| `firstmate` | the First mate's orchestrator and read-only helper modes | in this repo: [`skills/firstmate`](skills/firstmate/SKILL.md). Copy it: `cp -R skills/firstmate ~/.claude/skills/`. Written by me; more of my skills are in [ig-skills](https://github.com/irfanguvian/ig-skills). |
+| `lavish` | plan and verdict pages you can comment on | by Kun Chen: [kunchenguid/lavish-axi](https://github.com/kunchenguid/lavish-axi) |
+
 ## What we built
 
 Taskboard v2 is a rebuild of v1 from scratch.
@@ -27,8 +51,8 @@ Taskboard v2 is a rebuild of v1 from scratch.
 | | v1 (Node) | v2 (Rust) |
 |---|---|---|
 | Sessions | headless `claude -p` runs, output read from logs | interactive `claude` in herdr panes; watch and type in the browser |
-| Engine | Node daemon, about 64 000 lines incl. tests and scripts | one Rust binary: about 3 200 lines of code, 2 400 of tests; React UI about 1 300 |
-| Memory at idle | about 58 MB (measured on v1's daemon) | about 4 MB (measured: 3.9 MB RSS under launchd) |
+| Engine | Node daemon, about 64 000 lines incl. tests and scripts | one Rust binary: about 8 100 lines of code, 8 700 of tests; React UI about 3 200 |
+| Memory at idle | about 58 MB (measured on v1's daemon) | about 4 MB (measured at v2.0: 3.9 MB RSS under launchd) |
 | Parallel work | pipeline lanes inside the daemon | First mate splits a job; tb starts the parts when RAM allows |
 | Each part's code | worker sandboxes | its own git worktree and branch `tb/<id>-<title>` |
 | Install | Node, npm, many scripts, launchd template | `cargo build`, one binary, one launchd entry |
@@ -69,36 +93,53 @@ A real 2-part job ran through the First mate, and a fresh code review checked th
 ## Install
 
 ```sh
+git clone https://github.com/irfanguvian/agent-taskboard.git && cd agent-taskboard
 cd crates/tb/web && npm ci && npm run build && cd -
 cargo build -p tb --release
+mkdir -p ~/.local/bin
 cp target/release/tb ~/.local/bin/tb.new && mv ~/.local/bin/tb.new ~/.local/bin/tb
+cp -R skills/firstmate ~/.claude/skills/
 tb hooks install
 tb serve
 ```
 
-Copy to a new name, then move it into place. On macOS, copying over a running binary keeps the old code signature, and the new one gets killed. `tb serve` listens on `127.0.0.1:7777`. Set `TB_HOME` for the data folder (default `~/.taskboard2`) and `TB_URL` to reach another port.
+Then open http://127.0.0.1:7777 (or run `tb open`).
+
+- Build the UI first: `cargo build` embeds `crates/tb/web/dist` into the binary.
+- Copy to a new name, then move it into place. On macOS, copying over a running binary keeps the old code signature, and the new one gets killed.
+- `tb hooks install` adds the hooks to `~/.claude/settings.json` and keeps a backup. `tb hooks uninstall` takes them out.
+- `TB_HOME` sets the data folder (default `~/.taskboard2`), `TB_URL` reaches tb on another port.
+- tb listens on `127.0.0.1` only and refuses any other computer. It has no login: it is made for one person on their own Mac.
 
 ## CLI
 
 | Command | What it does |
 |---|---|
+| `tb serve [--port N]`, `tb open` | run the board; open it in the browser |
 | `tb new <title> [--repo <path>] [--prompt <text>]` | queue a session |
 | `tb job --file <job.json>` | queue a job of parallel parts |
 | `tb list`, `tb status` | sessions; running, queued, waiting, RAM |
-| `tb phase <planning\|working\|reviewing\|final> [--page <html>]` | inside a session: move it |
-| `tb waiting [--page <html>] [-- <command>]` | inside a session: mark waiting while the command runs |
 | `tb send <id> <text>`, `tb read <id> [--lines N]`, `tb done <id>` | talk to, read, or close a session |
+| `tb priority <id> top\|up\|down` | reorder the queue |
+| `tb stop <id>\|--all`, `tb pause [<id>] ["why"]`, `tb resume <id>\|--all ["message"]` | free a slot and come back later |
+| `tb remind "text" [--due YYYY-MM-DD\|tomorrow]` | a reminder on the board |
 | `tb mate` | start (or show) the First mate |
-| `tb open` | open the board in the browser |
-| `tb group list\|rename\|merge` | groups (one per repo) |
+| `tb group list\|rename\|merge\|delete` | groups (one per repo) |
 | `tb hooks install\|uninstall` | add or remove the Claude Code hooks |
+| `tb phase <planning\|working\|reviewing\|final> [--page <html>]` | inside a session: move its card |
+| `tb waiting [--page <html>] [-- <command>]` | inside a session: mark waiting while the command runs |
+| `tb title "text"`, `tb eta HH:MM` | inside a session: name the card, set a finish time |
+| `tb update "text"`, `tb next "Ticket \| why"` | First mate only: a note on the board, the tickets that wait |
 
 ## Develop
 
 ```sh
-cargo test -p tb -- --test-threads=2
+cargo fmt -p tb --check
 cargo clippy -p tb --tests -- -D warnings
-cd crates/tb/web && npx vitest run && npx tsc --noEmit
+cargo test -p tb -- --test-threads=2
+cd crates/tb/web && npx tsc --noEmit && npx vitest run
 ```
 
-`scripts/leak-check` runs before every push (`scripts/install-git-hooks` puts the pre-push hook in place). The product rules are in `docs/prd.md`.
+- The tests use a fake herdr, so no real herdr pane or `claude` session starts.
+- `scripts/install-git-hooks` puts a pre-push hook in place. It runs `scripts/leak-check`: gitleaks plus your own list of words that must never be pushed, one per line, in `~/.taskboard/leak-denylist.txt` (or `TB_DENYLIST`).
+- The product rules are in `docs/prd.md`, the UI rules in `design/DESIGN.md`.

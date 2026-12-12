@@ -121,11 +121,11 @@ pub async fn bridge(socket: WebSocket, argv: Vec<String>) {
             break;
         }
     }
-    drop(input_sender);
     pump.abort();
     let _ = tokio::task::spawn_blocking(move || {
         let _ = child.kill();
         let _ = child.wait();
     })
     .await;
+    drop(input_sender);
 }

@@ -5,7 +5,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
@@ -13,13 +13,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::App;
-use crate::core::{Fail, NewJob, NewSession};
+use crate::core::{Fail, NewJob, NewSession, SessionList};
+use crate::notes::NextItem;
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             Fail::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()),
             Fail::Bad(text) => (StatusCode::BAD_REQUEST, text),
+            Fail::Forbidden(text) => (StatusCode::FORBIDDEN, text),
+            Fail::Closed => (StatusCode::GONE, "session is closed".to_string()),
             Fail::Internal(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")),
         };
         (status, Json(json!({"error": message}))).into_response()
@@ -27,6 +30,8 @@ impl IntoResponse for Fail {
 }
 
 type Reply = Result<Json<Value>, Fail>;
+
+const MISSED_EVENTS_TOPIC: &str = "everything";
 
 const BOARD_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -114,7 +119,9 @@ async fn only_this_computer(
         .or_insert(BOARD_POLICY.parse().unwrap());
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    headers
+        .entry(header::X_FRAME_OPTIONS)
+        .or_insert("DENY".parse().unwrap());
     response
 }
 
@@ -128,17 +135,45 @@ pub fn router(app: App) -> Router {
         .route("/api/sessions/{id}/send", post(send))
         .route("/api/sessions/{id}/terminal", get(terminal))
         .route("/api/sessions/{id}/screen", get(screen))
-        .route("/api/firstmate", post(first_mate))
+        .route("/api/sessions/{id}/stop", post(stop))
+        .route("/api/sessions/{id}/resume", post(resume))
+        .route("/api/sessions/{id}/pause", post(pause))
+        .route("/api/pause", post(pause_pane))
+        .route("/api/sessions/{id}/stop-workers", post(stop_workers))
+        .route("/api/sessions/{id}/resume-workers", post(resume_workers))
+        .route("/api/sessions/{id}/updates", get(session_updates))
+        .route("/api/sessions/{id}/timeline", get(timeline))
+        .route("/api/sessions/{id}/priority", post(session_priority))
+        .route("/api/groups/{id}/priority", post(group_priority))
+        .route("/api/stop-all", post(stop_all))
+        .route("/api/resume-all", post(resume_all))
+        .route("/api/eta", post(eta))
+        .route("/api/reminders", get(reminders).post(add_reminder))
+        .route("/api/reminders/{id}/clear", post(clear_reminder))
+        .route("/api/firstmate", get(first_mate_view).post(first_mate))
+        .route("/api/firstmate/message", post(first_mate_message))
+        .route("/api/updates", post(add_update))
+        .route("/api/next", post(up_next))
         .route("/api/history", get(history))
+        .route("/api/history/delete", post(delete_history))
+        .route("/api/herdr", get(herdr_panes))
+        .route("/api/skills", get(skills))
+        .route("/api/folders", get(folders))
+        .route("/api/herdr/send", post(send_to_herdr_pane))
+        .route("/api/herdr/terminal", get(herdr_pane_terminal))
         .route("/api/phase", post(phase))
+        .route("/api/title", post(title))
         .route("/api/waiting", post(waiting))
         .route("/api/hook", post(hook))
         .route("/api/groups", get(groups))
-        .route("/api/groups/{id}", patch(rename_group))
+        .route("/api/groups/{id}", patch(rename_group).delete(delete_group))
         .route("/api/groups/{id}/merge", post(merge_groups))
         .route("/api/jobs", get(jobs).post(create_job))
         .route("/api/jobs/{id}", get(job))
+        .route("/api/pages", get(pages))
         .route("/api/pages/{id}", get(page))
+        .route("/api/pages/{id}/open", get(open_page))
+        .route("/api/lavish/{key}", get(outside_page))
         .route("/api/events", get(events))
         .route("/api/{*rest}", axum::routing::any(api_missing))
         .fallback(get(board_file))
@@ -149,6 +184,37 @@ pub fn router(app: App) -> Router {
 #[derive(rust_embed::RustEmbed)]
 #[folder = "web/dist"]
 struct BoardFiles;
+
+#[derive(Deserialize)]
+struct SkillsQuery {
+    repo: Option<String>,
+}
+
+async fn skills(State(app): State<App>, Query(query): Query<SkillsQuery>) -> Reply {
+    let worker = app.clone();
+    let list = tokio::task::spawn_blocking(move || worker.skills(query.repo.as_deref()))
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
+    Ok(Json(list))
+}
+
+#[derive(Deserialize)]
+struct FoldersQuery {
+    #[serde(default)]
+    q: String,
+}
+
+const FOLDER_SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn folders(State(app): State<App>, Query(query): Query<FoldersQuery>) -> Reply {
+    let worker = app.clone();
+    let text = query.q.clone();
+    let search = tokio::task::spawn_blocking(move || worker.search_folders(&text));
+    match tokio::time::timeout(FOLDER_SEARCH_WAIT, search).await {
+        Ok(joined) => Ok(Json(joined.map_err(|error| Fail::Internal(error.into()))??)),
+        Err(_) => Ok(Json(app.search_known_folders(&query.q)?)),
+    }
+}
 
 async fn api_missing() -> Fail {
     Fail::NotFound
@@ -190,16 +256,81 @@ struct GroupFilter {
     group: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct LiveFilter {
+    group: Option<i64>,
+    live: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct JobFilter {
+    live: Option<String>,
+}
+
+fn live_wanted(live: Option<&str>) -> bool {
+    matches!(live, Some("1" | "true"))
+}
+
 async fn status(State(app): State<App>) -> Reply {
     Ok(Json(app.status()?))
 }
 
-async fn list_sessions(State(app): State<App>, Query(filter): Query<GroupFilter>) -> Reply {
-    Ok(Json(app.sessions(filter.group, false)?))
+async fn list_sessions(State(app): State<App>, Query(filter): Query<LiveFilter>) -> Reply {
+    let list = if live_wanted(filter.live.as_deref()) {
+        SessionList::Live
+    } else {
+        SessionList::All
+    };
+    Ok(Json(app.sessions(filter.group, list)?))
 }
 
 async fn history(State(app): State<App>, Query(filter): Query<GroupFilter>) -> Reply {
-    Ok(Json(app.sessions(filter.group, true)?))
+    Ok(Json(app.sessions(filter.group, SessionList::Done)?))
+}
+
+#[derive(Deserialize)]
+struct DeleteBody {
+    ids: Vec<i64>,
+}
+
+async fn delete_history(State(app): State<App>, Json(body): Json<DeleteBody>) -> Reply {
+    let deleted = tokio::task::spawn_blocking(move || app.delete_history(&body.ids))
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
+    Ok(Json(deleted))
+}
+
+async fn herdr_panes(State(app): State<App>) -> Reply {
+    Ok(Json(app.herdr_panes()?))
+}
+
+#[derive(Deserialize)]
+struct PaneSendBody {
+    pane: String,
+    text: String,
+}
+
+async fn send_to_herdr_pane(State(app): State<App>, Json(body): Json<PaneSendBody>) -> Reply {
+    app.send_to_herdr_pane(&body.pane, &body.text).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct PaneQuery {
+    pane: String,
+}
+
+async fn herdr_pane_terminal(
+    State(app): State<App>,
+    Query(query): Query<PaneQuery>,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, Fail> {
+    let argv = app.herdr_pane_attach_command(&query.pane)?;
+    let upgrade = upgrade.map_err(|_| Fail::Bad("a terminal needs a WebSocket".into()))?;
+    if argv.is_empty() {
+        return Err(Fail::NotFound);
+    }
+    Ok(upgrade.on_upgrade(move |socket| crate::terminal::bridge(socket, argv)))
 }
 
 async fn create_session(
@@ -214,11 +345,187 @@ async fn get_session(State(app): State<App>, Path(id): Path<i64>) -> Reply {
 }
 
 async fn done(State(app): State<App>, Path(id): Path<i64>) -> Reply {
-    Ok(Json(app.mark_done(id)?))
+    Ok(Json(app.mark_done(id).await?))
 }
 
 async fn first_mate(State(app): State<App>) -> Reply {
     Ok(Json(app.first_mate()?))
+}
+
+async fn first_mate_view(State(app): State<App>) -> Reply {
+    Ok(Json(app.first_mate_view()?))
+}
+
+async fn first_mate_message(State(app): State<App>, Json(body): Json<SendBody>) -> Reply {
+    Ok(Json(app.message_first_mate(&body.text).await?))
+}
+
+#[derive(Deserialize)]
+struct UpdateBody {
+    pane: String,
+    text: String,
+}
+
+async fn add_update(State(app): State<App>, Json(body): Json<UpdateBody>) -> Reply {
+    app.add_update(&body.pane, &body.text)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct UpNextBody {
+    pane: String,
+    items: Vec<NextItem>,
+}
+
+async fn up_next(State(app): State<App>, Json(body): Json<UpNextBody>) -> Reply {
+    app.set_up_next(&body.pane, &body.items)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn timeline(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.timeline(id)?))
+}
+
+async fn stop(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.stop_session(id).await?))
+}
+
+fn optional_body<T: serde::de::DeserializeOwned + Default>(bytes: &[u8]) -> Result<T, Fail> {
+    if bytes.is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(bytes).map_err(|error| Fail::Bad(format!("bad body: {error}")))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ResumeBody {
+    message: Option<String>,
+    focus: bool,
+}
+
+async fn resume(State(app): State<App>, Path(id): Path<i64>, bytes: axum::body::Bytes) -> Reply {
+    let body: ResumeBody = optional_body(&bytes)?;
+    Ok(Json(app.resume_session_with(
+        id,
+        body.message.as_deref(),
+        body.focus,
+    )?))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PauseBody {
+    note: Option<String>,
+}
+
+async fn pause(State(app): State<App>, Path(id): Path<i64>, bytes: axum::body::Bytes) -> Reply {
+    let body: PauseBody = optional_body(&bytes)?;
+    pause_to_the_end(app, id, body.note).await
+}
+
+#[derive(Deserialize)]
+struct PausePaneBody {
+    pane: String,
+    note: Option<String>,
+}
+
+async fn pause_pane(State(app): State<App>, Json(body): Json<PausePaneBody>) -> Reply {
+    let id = app.session_id_of_pane(&body.pane)?;
+    pause_to_the_end(app, id, body.note).await
+}
+
+async fn pause_to_the_end(app: App, id: i64, note: Option<String>) -> Reply {
+    let pausing = tokio::spawn(async move { app.pause_session(id, note.as_deref()).await });
+    Ok(Json(
+        pausing
+            .await
+            .map_err(|error| Fail::Internal(error.into()))??,
+    ))
+}
+
+#[derive(Deserialize)]
+struct CallerBody {
+    pane: Option<String>,
+}
+
+fn caller_pane(body: &Option<Json<CallerBody>>) -> Option<&str> {
+    body.as_ref().and_then(|Json(body)| body.pane.as_deref())
+}
+
+async fn stop_all(State(app): State<App>, body: Option<Json<CallerBody>>) -> Reply {
+    Ok(Json(app.stop_all(caller_pane(&body)).await?))
+}
+
+async fn resume_all(State(app): State<App>, body: Option<Json<CallerBody>>) -> Reply {
+    Ok(Json(app.resume_all(caller_pane(&body))?))
+}
+
+async fn stop_workers(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.stop_workers(id).await?))
+}
+
+async fn resume_workers(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.resume_workers(id)?))
+}
+
+async fn session_updates(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.session_updates(id)?))
+}
+
+#[derive(Deserialize)]
+struct PriorityBody {
+    to: String,
+}
+
+async fn session_priority(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(body): Json<PriorityBody>,
+) -> Reply {
+    Ok(Json(app.set_priority(id, &body.to)?))
+}
+
+async fn group_priority(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(body): Json<PriorityBody>,
+) -> Reply {
+    Ok(Json(app.set_group_priority(id, &body.to)?))
+}
+
+#[derive(Deserialize)]
+struct EtaBody {
+    pane: String,
+    at: i64,
+}
+
+async fn eta(State(app): State<App>, Json(body): Json<EtaBody>) -> Reply {
+    Ok(Json(app.set_eta(&body.pane, body.at)?))
+}
+
+#[derive(Deserialize)]
+struct ReminderBody {
+    text: String,
+    due: Option<String>,
+    pane: Option<String>,
+}
+
+async fn add_reminder(State(app): State<App>, Json(body): Json<ReminderBody>) -> Reply {
+    Ok(Json(app.add_reminder(
+        &body.text,
+        body.due.as_deref(),
+        body.pane.as_deref(),
+    )?))
+}
+
+async fn reminders(State(app): State<App>) -> Reply {
+    Ok(Json(app.reminders()?))
+}
+
+async fn clear_reminder(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    app.clear_reminder(id)?;
+    Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]
@@ -270,6 +577,16 @@ async fn phase(State(app): State<App>, Json(body): Json<PhaseBody>) -> Reply {
 }
 
 #[derive(Deserialize)]
+struct TitleBody {
+    pane: String,
+    title: String,
+}
+
+async fn title(State(app): State<App>, Json(body): Json<TitleBody>) -> Reply {
+    Ok(Json(app.set_title(&body.pane, &body.title).await?))
+}
+
+#[derive(Deserialize)]
 struct WaitingBody {
     pane: String,
     on: bool,
@@ -312,6 +629,10 @@ async fn rename_group(
     Ok(Json(app.rename_group(id, &body.name)?))
 }
 
+async fn delete_group(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.delete_group(id)?))
+}
+
 #[derive(Deserialize)]
 struct MergeBody {
     from: i64,
@@ -325,8 +646,12 @@ async fn merge_groups(
     Ok(Json(app.merge_groups(id, body.from)?))
 }
 
-async fn jobs(State(app): State<App>) -> Reply {
-    Ok(Json(app.jobs()?))
+async fn jobs(State(app): State<App>, Query(filter): Query<JobFilter>) -> Reply {
+    if live_wanted(filter.live.as_deref()) {
+        Ok(Json(app.live_jobs()?))
+    } else {
+        Ok(Json(app.jobs()?))
+    }
 }
 
 async fn create_job(
@@ -340,19 +665,45 @@ async fn job(State(app): State<App>, Path(id): Path<i64>) -> Reply {
     Ok(Json(app.job(id)?))
 }
 
+async fn pages(State(app): State<App>) -> Reply {
+    let list = tokio::task::spawn_blocking(move || app.page_list())
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
+    Ok(Json(list))
+}
+
+async fn first_readable_page(files: Vec<std::path::PathBuf>) -> Result<Response, Fail> {
+    for file in files {
+        if let Ok(bytes) = tokio::fs::read(&file).await {
+            return Ok((
+                [
+                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+                ],
+                bytes,
+            )
+                .into_response());
+        }
+    }
+    Err(Fail::NotFound)
+}
+
 async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Response, Fail> {
-    let file = app.page_file(id)?;
-    let bytes = tokio::fs::read(&file).await.map_err(|_| Fail::NotFound)?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response())
+    first_readable_page(app.page_files(id)?).await
+}
+
+async fn outside_page(State(app): State<App>, Path(key): Path<String>) -> Result<Response, Fail> {
+    first_readable_page(vec![app.outside_page_file(&key)?]).await
+}
+
+async fn open_page(State(app): State<App>, Path(id): Path<i64>) -> Result<Redirect, Fail> {
+    let url = tokio::task::spawn_blocking(move || app.page_open_url(id))
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
+    Ok(Redirect::to(&url))
 }
 
 async fn terminal(
@@ -360,8 +711,7 @@ async fn terminal(
     Path(id): Path<i64>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, Fail> {
-    let name = app.agent_name(id)?;
-    let argv = app.attach_command(&name);
+    let argv = app.session_attach_command(id)?;
     if argv.is_empty() {
         return Err(Fail::NotFound);
     }
@@ -382,7 +732,15 @@ async fn events(State(app): State<App>) -> Sse<impl Stream<Item = Result<Event, 
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    if sender
+                        .send(Event::default().event("changed").data(MISSED_EVENTS_TOPIC))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 Err(_) => break,
             }
         }
