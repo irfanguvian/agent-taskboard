@@ -24,7 +24,7 @@ flowchart LR
 
 You need these on your Mac. tb only runs them; it does not install them for you.
 
-- [ ] **macOS.** tb reads free RAM with `sysctl`, plays alerts with `afplay`, and opens pages with `open`.
+- [ ] **macOS.** tb reads free RAM with `sysctl` and `vm_stat`, plays alerts with `afplay`, and opens pages with `open`.
 - [ ] **[Claude Code](https://github.com/anthropics/claude-code)** (the `claude` CLI), logged in. Every session is a real `claude`.
 - [ ] **[herdr](https://herdr.dev)** ([source](https://github.com/ogulcancelik/herdr)), the terminal workspace that holds each session's pane: `brew install herdr`.
 - [ ] **git.** Each part gets its own worktree and `tb/<id>-<title>` branch.
@@ -65,11 +65,13 @@ Taskboard v2 is a rebuild of v1 from scratch.
   - It summarises all sessions.
   - It splits a job into parts that don't touch the same files, and shows the split on one review page.
   - After your OK, it files the parts with `tb job` and writes one job verdict when they are Final.
-- **Safe queue:** at most 3 sessions run at once, and only while at least 25% of RAM is free. The First mate never takes a slot and goes first.
+- **Safe queue:** tb starts the next session only while free RAM stays above 12% after the RAM a session usually needs (learned from recent runs). Free RAM is counted like Activity Monitor (app, wired and compressed memory), and each session's RAM is its real footprint. A queued card says why it waits ("needs 23%, free 15%"). A ticket you resume by hand starts as soon as free RAM is above 12%. The First mate never takes a slot and goes first.
 - **Start that just works:** tb makes the worktree, starts Claude, answers the folder trust dialog, and sends the first prompt. A new pane that isn't ready yet is tried again; Retry reuses the worktree.
 - **Waiting you can't miss:** a session is marked waiting when it asks you something, when Claude Code sends a notification, when herdr sees it blocked, or while `tb waiting -- <command>` runs. The card turns orange, the tab title counts waiting sessions, and the Mac plays one sound per change.
 - **Pages kept:** a plan or verdict page named with `--page` is linked on the card. After 30 idle minutes tb saves a copy and closes the live page; the saved copy is still served.
-- **History:** Done sessions stay listed with their resume command.
+- **History:** Done sessions stay listed with their resume command. Resume (or `tb resume <id>`) brings a Done ticket back to the board and continues the same Claude conversation.
+- **Opened by hand, still tracked:** if you run `claude --resume` for a ticket in your own herdr pane, tb links that pane to the ticket. Closing it closes only that pane, never a workspace you share with other panes.
+- **Easy to find:** each card shows its ticket number, and the herdr workspace, pane and agent carry the ticket name.
 - **Hooks in one command:** `tb hooks install` adds the Claude Code hooks to your settings. It keeps your file's link, key order and mode, and makes a backup.
 
 ## Improvements in this round
@@ -121,7 +123,7 @@ Then open http://127.0.0.1:7777 (or run `tb open`).
 | `tb list`, `tb status` | sessions; running, queued, waiting, RAM |
 | `tb send <id> <text>`, `tb read <id> [--lines N]`, `tb done <id>` | talk to, read, or close a session |
 | `tb priority <id> top\|up\|down` | reorder the queue |
-| `tb stop <id>\|--all`, `tb pause [<id>] ["why"]`, `tb resume <id>\|--all ["message"]` | free a slot and come back later |
+| `tb stop <id>\|--all`, `tb pause [<id>] ["why"]`, `tb resume <id>\|--all ["message"]` | free a slot and come back later; `tb resume <id>` on a Done ticket brings it back from History |
 | `tb remind "text" [--due YYYY-MM-DD\|tomorrow]` | a reminder on the board |
 | `tb mate` | start (or show) the First mate |
 | `tb group list\|rename\|merge\|delete` | groups (one per repo) |
