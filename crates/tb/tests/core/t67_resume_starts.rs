@@ -4,7 +4,7 @@ use tb::herdr::AgentState;
 
 use crate::common::{TestApp, test_app_with};
 
-const ONE_RUNNING_NEEDS: u8 = 23;
+const ONE_RUNNING_NEEDS: u8 = 19;
 
 fn low_ram_app() -> TestApp {
     test_app_with(|config| {
@@ -24,7 +24,7 @@ async fn app_with_one_running(finished: usize) -> TestApp {
     }
     t.started_session("Busy", "/work/repos/shop").await;
     t.advance(61);
-    t.set_free(20);
+    t.set_free(18);
     t
 }
 
@@ -33,7 +33,7 @@ async fn is_queued(t: &TestApp, id: i64) -> bool {
 }
 
 #[tokio::test]
-async fn s1_a_reopened_ticket_starts_at_20_percent_while_a_new_one_waits() {
+async fn s1_a_reopened_ticket_starts_at_18_percent_while_a_new_one_waits() {
     let t = app_with_one_running(1).await;
     let new = t.new_session("New", "/work/repos/shop").await["id"]
         .as_i64()
@@ -58,7 +58,7 @@ async fn s2_a_paused_ticket_resumed_by_hand_starts_but_resume_all_keeps_the_ram_
     t.post("/api/sessions/2/pause", json!({})).await;
     t.post("/api/sessions/3/stop", json!({})).await;
     t.advance(61);
-    t.set_free(20);
+    t.set_free(18);
 
     t.post("/api/resume-all", json!({})).await;
     t.app.tick().await;

@@ -34,7 +34,7 @@ flowchart LR
 | R12 | Final and Done | Final is a lavish verdict with verification evidence. Done is pressed by you. Commit and push only on your word. |
 | R13 | Lavish pages | Plan and verdict pages are lavish. A page idle for 30 minutes is exported to a saved copy and its lavish session is ended. Links open the saved copy after that. |
 | R14 | Privacy | The repo holds no machine data, settings or credentials. Tests use made-up paths. |
-| R15 | RAM queue | A session starts only when free memory is at least the threshold (default 25%) and fewer than the max (default 3) are running. Otherwise it waits as Queued and starts on its own when memory frees. |
+| R15 | RAM queue | A session starts only when free memory stays at least 12% after about 500 MB for the new session. There is no limit on the number of sessions. Otherwise it waits as Queued and starts on its own when memory frees. |
 
 ## Session phases
 

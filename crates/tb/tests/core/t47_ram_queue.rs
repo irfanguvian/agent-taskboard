@@ -43,13 +43,13 @@ async fn q1_no_session_count_cap_when_ram_is_plenty() {
 #[tokio::test]
 async fn q2_sessions_just_started_count_at_their_estimate_so_free_ram_stays_above_12_percent() {
     let t = ram_only_app();
-    t.set_free(40);
+    t.set_free(30);
     let ids = queue_sessions(&t, 4).await;
     t.app.tick().await;
     assert_eq!(
         started(&t, &ids).await,
         2,
-        "40 - 11 - 11 = 18 ok, a third would leave 7"
+        "30 - 7 - 7 = 16 ok, a third would leave 9"
     );
 
     t.app.tick().await;
@@ -73,7 +73,7 @@ async fn q3_below_12_percent_free_nothing_starts() {
     assert_eq!(started(&t, &ids).await, 0);
     t.set_free(24);
     t.app.tick().await;
-    assert_eq!(started(&t, &ids).await, 1, "24 - 11 = 13 is above 12");
+    assert_eq!(started(&t, &ids).await, 1, "24 - 7 = 17 is above 12");
 }
 
 #[tokio::test]

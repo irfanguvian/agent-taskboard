@@ -39,7 +39,7 @@ async fn v1_resumed_sessions_count_as_starting_so_a_resume_all_cannot_start_them
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
-    t.set_free(40);
+    t.set_free(30);
     for id in &ids {
         t.post(&format!("/api/sessions/{id}/resume"), json!({}))
             .await;
@@ -51,7 +51,7 @@ async fn v1_resumed_sessions_count_as_starting_so_a_resume_all_cannot_start_them
             running += 1;
         }
     }
-    assert_eq!(running, 2, "40 - 11 - 11 = 18 ok, a third would leave 7");
+    assert_eq!(running, 2, "30 - 7 - 7 = 16 ok, a third would leave 9");
 }
 
 #[tokio::test]

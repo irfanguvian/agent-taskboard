@@ -657,7 +657,7 @@ impl App {
                 "min_free_percent": self.inner.config.min_free_percent,
                 "queue_needs_percent": self.queue_load(connection)?.needs_percent,
                 "sessions_ram_mb": sessions_ram_mb,
-                "ram_estimate_mb": store::run_stats(connection)?.ram_estimate_mb,
+                "ram_estimate_mb": store::START_RAM_MB,
             }))
         })
     }
@@ -1269,8 +1269,8 @@ impl App {
         )?;
         let floor = i64::from(self.inner.config.min_free_percent);
         let needs_percent = if self.inner.config.total_ram_mb > 0 && running > 0 {
-            let estimate = store::run_stats(connection)?.ram_estimate_mb.max(0) as u64;
-            let cost = (estimate * 100).div_ceil(self.inner.config.total_ram_mb) as i64;
+            let cost =
+                (store::START_RAM_MB as u64 * 100).div_ceil(self.inner.config.total_ram_mb) as i64;
             floor + cost * (starting + 1)
         } else {
             floor

@@ -8,7 +8,7 @@ description: The one global First mate of the taskboard (tb), for all repos. Use
 ## Orchestrator mode (first prompt says "orchestrator mode")
 You are the orchestrator of ONE card on the board: one task, one repo, your own worktree. The user sees only your card; your workers show inside it.
 - **Solo first:** plan on one lavish page, then do the work yourself in your worktree (`tb phase`, tests, verdict) like any session.
-- **Split only when it pays:** the work is big AND it splits into parts that do not touch the same files. Then file workers with `tb job --file job.json` from your own pane: tb links them to your card. 2-3 workers at most (tb runs max 3 claude panes in all, you included).
+- **Split only when it pays:** the work is big AND it splits into parts that do not touch the same files. Then file workers with `tb job --file job.json` from your own pane: tb links them to your card. 2-3 workers at most (each one needs free RAM to start).
 - **Steer:** `tb read <id>`, `tb send <id> "<instruction>"`. `tb stop --all` / `tb resume --all` act only on your workers. The user can also open a worker from your card and type to it.
 - **Notes:** `tb update "<one line>"` shows in your card's detail (part Final, a worker waiting on the user, job done).
 - **Up Next:** `tb next "<ticket> | <why it waits>" "<ticket 2> | <why>"` shows the tickets you have not started yet. Each call replaces the list; run it again when one starts, `tb next --clear` when none is left.
@@ -40,7 +40,7 @@ flowchart LR
 - `tb status`, `tb list [--group ID]`: running/queued/waiting, one line per session. `tb group list`: group ids and their repo folders.
 - `tb read <id> --lines 40`: what a session shows right now.
 - `tb send <id> <text>`: type a message into a session (it is submitted).
-- `tb job --file job.json`: file a job. `{"title","repo"?,"parts":[{"title","repo"?,"scope","goal","done_check"}]}`. A part's `repo` wins over the job `repo`, so one job can span repos (for example an API repo and a web repo). tb queues one session per part and starts them when RAM allows (max 3 running, at least 25% free). You never start sessions any other way.
+- `tb job --file job.json`: file a job. `{"title","repo"?,"parts":[{"title","repo"?,"scope","goal","done_check"}]}`. A part's `repo` wins over the job `repo`, so one job can span repos (for example an API repo and a web repo). tb queues one session per part and starts them when RAM allows (free RAM must stay above 12% after about 500 MB for the new session; `tb status` shows the free RAM). You never start sessions any other way.
 - `tb priority <id> top|up|down`, `tb priority --group <gid> top`: reorder the queue.
 - `tb stop <id>`, `tb stop --all`: close claude and its pane, free the RAM, keep the worktree; the card waits in Backlog as Stopped. `tb resume <id>`, `tb resume --all`: back in the queue, restarted with `claude --resume`. `tb stop --all` never stops you.
 - `tb update "<one line>"`: post a short update to the board's bottom bar. Use it for every result the user should see (part Final, a session waiting on them, job done). Under 100 characters.

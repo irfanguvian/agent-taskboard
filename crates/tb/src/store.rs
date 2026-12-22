@@ -155,8 +155,7 @@ pub const QUEUED_SQL: &str = "phase = 'backlog' AND stopped = 0";
 pub const BY_HAND: &str = "by hand";
 pub const RESUMED_BY_HAND_SQL: &str = "COALESCE((SELECT detail FROM events WHERE session_id = sessions.id AND kind IN ('resumed', 'reopened') ORDER BY id DESC LIMIT 1), '') = 'by hand'";
 const RUN_SAMPLE: i64 = 20;
-const MIN_PEAKS_FOR_ESTIMATE: usize = 3;
-const DEFAULT_RAM_ESTIMATE_MB: i64 = 900;
+pub const START_RAM_MB: i64 = 500;
 
 pub const UP_NEXT_AUTHOR: &str = "next";
 
@@ -431,7 +430,6 @@ pub fn shell_quote(text: &str) -> String {
 
 pub struct RunStats {
     pub median_run_secs: Option<i64>,
-    pub ram_estimate_mb: i64,
 }
 
 fn median(mut values: Vec<i64>) -> Option<i64> {
@@ -453,15 +451,8 @@ fn last_finished_values(connection: &Connection, column: &str) -> anyhow::Result
 }
 
 pub fn run_stats(connection: &Connection) -> anyhow::Result<RunStats> {
-    let peaks = last_finished_values(connection, "ram_peak_mb")?;
-    let ram_estimate_mb = if peaks.len() < MIN_PEAKS_FOR_ESTIMATE {
-        DEFAULT_RAM_ESTIMATE_MB
-    } else {
-        median(peaks).unwrap_or(DEFAULT_RAM_ESTIMATE_MB)
-    };
     Ok(RunStats {
         median_run_secs: median(last_finished_values(connection, "(ended_at - started_at)")?),
-        ram_estimate_mb,
     })
 }
 
@@ -636,7 +627,7 @@ fn session_json_in(
         "ram_mb": row.ram_mb,
         "ram_peak_mb": row.ram_peak_mb,
         "ram_estimate_mb": if row.queued() && row.started_at.is_none() {
-            json!(stats.ram_estimate_mb)
+            json!(START_RAM_MB)
         } else {
             Value::Null
         },

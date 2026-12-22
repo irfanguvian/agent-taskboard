@@ -65,7 +65,7 @@ Taskboard v2 is a rebuild of v1 from scratch.
   - It summarises all sessions.
   - It splits a job into parts that don't touch the same files, and shows the split on one review page.
   - After your OK, it files the parts with `tb job` and writes one job verdict when they are Final.
-- **Safe queue:** tb starts the next session only while free RAM stays above 12% after the RAM a session usually needs (learned from recent runs). Free RAM is counted like Activity Monitor (app, wired and compressed memory), and each session's RAM is its real footprint. A queued card says why it waits ("needs 23%, free 15%"). A ticket you resume by hand starts as soon as free RAM is above 12%. The First mate never takes a slot and goes first.
+- **Safe queue:** tb starts the next session only while free RAM stays above 12% after about 500 MB for each session that starts. Heavy test runs are not counted: run them one at a time if your Mac is small. Free RAM is counted like Activity Monitor (app, wired and compressed memory), and each session's RAM is its real footprint. A queued card says why it waits ("needs 19%, free 15%"). A ticket you resume by hand starts as soon as free RAM is above 12%. The First mate never takes a slot and goes first.
 - **Start that just works:** tb makes the worktree, starts Claude, answers the folder trust dialog, and sends the first prompt. A new pane that isn't ready yet is tried again; Retry reuses the worktree.
 - **Waiting you can't miss:** a session is marked waiting when it asks you something, when Claude Code sends a notification, when herdr sees it blocked, or while `tb waiting -- <command>` runs. The card turns orange, the tab title counts waiting sessions, and the Mac plays one sound per change.
 - **Pages kept:** a plan or verdict page named with `--page` is linked on the card. After 30 idle minutes tb saves a copy and closes the live page; the saved copy is still served.
@@ -111,6 +111,7 @@ Then open http://127.0.0.1:7777 (or run `tb open`).
 - Copy to a new name, then move it into place. On macOS, copying over a running binary keeps the old code signature, and the new one gets killed.
 - `tb hooks install` adds the hooks to `~/.claude/settings.json` and keeps a backup. `tb hooks uninstall` takes them out.
 - `TB_HOME` sets the data folder (default `~/.taskboard2`), `TB_URL` reaches tb on another port.
+- Every session starts on `claude-opus-5-6` with effort high. Set `TB_MODEL` for `tb serve` to use another model.
 - tb listens on `127.0.0.1` only and refuses any other computer. It has no login: it is made for one person on their own Mac.
 
 ## CLI

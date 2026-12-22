@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::common::{TestApp, test_app};
+use crate::common::{TestApp, test_app, test_app_with};
 
 const MB: u64 = 1024;
 
@@ -80,26 +80,42 @@ async fn queued_estimate(t: &TestApp) -> (serde_json::Value, serde_json::Value) 
 }
 
 #[tokio::test]
-async fn e7_queued_estimate_is_the_median_peak_of_finished_runs() {
+async fn e7_queued_estimate_is_the_start_size_not_the_peak_of_finished_runs() {
     let t = test_app_max(10);
     finished_with_peaks(&t, &[700, 900, 1100]).await;
-    assert_eq!(queued_estimate(&t).await, (json!(900), json!(900)));
+    assert_eq!(queued_estimate(&t).await, (json!(500), json!(500)));
 }
 
 #[tokio::test]
-async fn e7_estimate_defaults_to_900_with_fewer_than_three_runs() {
+async fn e7_estimate_is_the_same_with_fewer_than_three_runs() {
     let t = test_app_max(10);
     finished_with_peaks(&t, &[100, 200]).await;
-    assert_eq!(queued_estimate(&t).await, (json!(900), json!(900)));
+    assert_eq!(queued_estimate(&t).await, (json!(500), json!(500)));
 }
 
 #[tokio::test]
-async fn e7_estimate_of_an_even_count_is_the_mean_of_the_two_middles() {
-    let t = test_app_max(10);
-    finished_with_peaks(&t, &[500, 600, 700, 800]).await;
-    assert_eq!(queued_estimate(&t).await, (json!(650), json!(650)));
+async fn e7_heavy_finished_runs_do_not_make_the_second_session_wait() {
+    let t = test_app_with(|config| {
+        config.max_running = usize::MAX;
+        config.min_free_percent = 12;
+        config.total_ram_mb = 8192;
+    });
+    finished_with_peaks(&t, &[3988, 4026, 23072, 33445]).await;
+    t.started_session("Busy", "/work/repos/shop").await;
+    t.advance(61);
+    t.set_free(18);
+    let id = t.new_session("Second", "/work/repos/shop").await["id"]
+        .as_i64()
+        .unwrap();
+    t.app.tick().await;
+    assert_eq!(t.status().await["queue_needs_percent"], 19);
+    assert_eq!(t.session(id).await["queued"], true);
+
+    t.set_free(19);
+    t.app.tick().await;
+    assert_eq!(t.session(id).await["queued"], false);
 }
 
 fn test_app_max(max: usize) -> TestApp {
-    crate::common::test_app_with(|config| config.max_running = max)
+    test_app_with(|config| config.max_running = max)
 }
