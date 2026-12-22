@@ -45,10 +45,13 @@ impl ProcessTable for PsTable {
             .lines()
             .filter_map(|line| {
                 let mut fields = line.split_whitespace();
+                let pid = fields.next()?.parse().ok()?;
+                let ppid = fields.next()?.parse().ok()?;
+                let rss_kb: u64 = fields.next()?.parse().ok()?;
                 Some(ProcessRow {
-                    pid: fields.next()?.parse().ok()?,
-                    ppid: fields.next()?.parse().ok()?,
-                    rss_kb: fields.next()?.parse().ok()?,
+                    pid,
+                    ppid,
+                    rss_kb: phys_footprint_kb(pid).unwrap_or(rss_kb),
                     elapsed_secs: parse_elapsed(fields.next()?),
                     command: fields.collect::<Vec<_>>().join(" "),
                 })
@@ -84,18 +87,74 @@ pub struct MacMemory;
 
 impl MemoryProbe for MacMemory {
     fn free_percent(&self) -> u8 {
-        Command::new("/usr/sbin/sysctl")
-            .args(["-n", "kern.memorystatus_level"])
-            .output()
-            .ok()
-            .and_then(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-            })
-            .unwrap_or(0)
+        let total_bytes = command_text("/usr/sbin/sysctl", &["-n", "hw.memsize"])
+            .and_then(|text| text.trim().parse::<u64>().ok());
+        let vm_stat = command_text("/usr/bin/vm_stat", &[]);
+        match (vm_stat, total_bytes) {
+            (Some(vm_stat), Some(total_bytes)) => {
+                free_percent_from_vm_stat(&vm_stat, total_bytes).unwrap_or(0)
+            }
+            _ => 0,
+        }
     }
+}
+
+fn command_text(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn free_percent_from_vm_stat(vm_stat: &str, total_bytes: u64) -> Option<u8> {
+    let page_size: u64 = vm_stat
+        .split_once("page size of ")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let pages = |label: &str| -> Option<u64> {
+        vm_stat.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            (name.trim() == label)
+                .then(|| value.trim().trim_end_matches('.').parse().ok())
+                .flatten()
+        })
+    };
+    let app = pages("Anonymous pages")?.saturating_sub(pages("Pages purgeable")?);
+    let used_pages = app + pages("Pages wired down")? + pages("Pages occupied by compressor")?;
+    if page_size == 0 {
+        return None;
+    }
+    let total_pages = total_bytes / page_size;
+    if total_pages == 0 {
+        return None;
+    }
+    Some((total_pages.saturating_sub(used_pages) * 100 / total_pages) as u8)
+}
+
+#[cfg(target_os = "macos")]
+pub fn phys_footprint_kb(pid: u32) -> Option<u64> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    let status = unsafe {
+        libc::proc_pid_rusage(
+            pid,
+            libc::RUSAGE_INFO_V2,
+            usage.as_mut_ptr() as *mut libc::rusage_info_t,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    Some(unsafe { usage.assume_init() }.ri_phys_footprint / 1024)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn phys_footprint_kb(_pid: u32) -> Option<u64> {
+    None
 }
 
 const LAVISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);

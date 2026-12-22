@@ -63,3 +63,7 @@ mod t61_pause;
 mod t62_back_to_working;
 mod t63_group_delete;
 mod t64_pause_review;
+mod t65_history_resume;
+mod t66_mac_memory;
+mod t67_resume_starts;
+mod t68_herdr_ticket_name;

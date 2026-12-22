@@ -328,6 +328,7 @@ export default function App() {
             sessions={visibleSessions}
             groups={groups}
             jobs={jobs}
+            status={status}
             queuePositions={getQueuePositions(sessions)}
             sessionsById={sessionsById}
             onSelect={openCard}

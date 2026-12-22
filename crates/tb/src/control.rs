@@ -82,12 +82,20 @@ impl App {
             return Ok(None);
         }
         let name = row.agent_name.clone();
+        let own_pane =
+            if self.with_db(|connection| Ok(store::is_opened_by_hand(connection, row.id)?))? {
+                row.pane_id.clone()
+            } else {
+                None
+            };
         let closing = tokio::task::spawn_blocking(move || Closing {
             last_screen: name.and_then(|name| herdr.agent_read(&name, SCREEN_LINES_AT_CLOSE).ok()),
-            error: herdr
-                .workspace_close(&workspace)
-                .err()
-                .map(|error| format!("closing the workspace failed: {error:#}")),
+            error: match own_pane.filter(|_| herdr.shares_workspace(&workspace)) {
+                Some(pane) => herdr.pane_close(&pane),
+                None => herdr.workspace_close(&workspace),
+            }
+            .err()
+            .map(|error| format!("closing the workspace failed: {error:#}")),
         })
         .await
         .map_err(|error| Fail::Internal(error.into()))?;

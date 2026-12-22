@@ -11,6 +11,12 @@ use crate::store::{self, SESSION_PHASES, SessionRow};
 const START_SETTLE_SECS: i64 = 60;
 const IDLE_FINAL_SQL: &str = "SELECT s.id, COALESCE(s.state, '') = 'working', s.pane_id FROM sessions s WHERE s.phase = 'final' AND s.first_mate = 0 AND s.stopped = 0 AND s.closed = 0 AND MAX(COALESCE(s.active_at, 0), COALESCE(s.started_at, 0), COALESCE((SELECT MAX(at) FROM events WHERE session_id = s.id), 0), COALESCE((SELECT MAX(touched_at) FROM pages WHERE session_id = s.id), 0)) <= ?1 AND NOT EXISTS (SELECT 1 FROM sessions w WHERE w.parent_id = s.id AND w.phase NOT IN ('final', 'done')) ORDER BY s.id";
 
+struct QueueLoad {
+    running: usize,
+    starting: i64,
+    needs_percent: i64,
+}
+
 fn accept_trust_dialog(herdr: &dyn Herdr, name: &str, pane: &str) -> anyhow::Result<()> {
     herdr.send_keys(pane, &["down".to_string(), "enter".to_string()])?;
     herdr.agent_wait_idle(name)
@@ -45,6 +51,7 @@ fn is_outside_git(folder: &Path) -> bool {
 const START_TRIES: u32 = 10;
 const ENTER_TRIES: u32 = 2;
 const GONE_AFTER_SECS: i64 = 60;
+
 const TRUST_DIALOG_TEXT: &str = "trust this folder";
 const PAGE_SAVE_TRIES: i64 = 3;
 const REPORT_STEPS: &str = "Report each step with `tb phase <planning|working|reviewing|final> [--page <html>]`; wrap any wait on the user with `tb waiting --page <html> -- <wait command>`.";
@@ -648,6 +655,7 @@ impl App {
                 "ram_free_percent": free,
                 "max_running": (self.inner.config.max_running != usize::MAX).then_some(self.inner.config.max_running),
                 "min_free_percent": self.inner.config.min_free_percent,
+                "queue_needs_percent": self.queue_load(connection)?.needs_percent,
                 "sessions_ram_mb": sessions_ram_mb,
                 "ram_estimate_mb": store::run_stats(connection)?.ram_estimate_mb,
             }))
@@ -822,7 +830,10 @@ impl App {
         let tool = event["tool_name"].as_str().unwrap_or("");
         let mut activity_saved = false;
         let handled = self.with_db(|connection| {
-            let Some(row) = store::session_by_pane(connection, pane)? else { return Ok(false) };
+            let Some(row) = store::session_by_pane(connection, pane)? else {
+                self.note_opened_pane(connection, pane, event)?;
+                return Ok(false);
+            };
             if name == "PreToolUse" && !tool.is_empty() {
                 let text = crate::activity::tool_activity(tool, &event["tool_input"]);
                 connection.execute(
@@ -1141,7 +1152,7 @@ impl App {
         let started_before = self.with_db(|connection| {
             let count: i64 = connection.query_row(
                 "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND kind = 'agent_started'
-                 AND id > COALESCE((SELECT MAX(id) FROM events WHERE session_id = ?1 AND kind IN ('stopped', 'paused')), 0)",
+                 AND id > COALESCE((SELECT MAX(id) FROM events WHERE session_id = ?1 AND kind IN ('stopped', 'paused', 'reopened')), 0)",
                 params![id],
                 |row| row.get(0),
             )?;
@@ -1237,6 +1248,38 @@ impl App {
         Ok(())
     }
 
+    fn queue_load(&self, connection: &Connection) -> Outcome<QueueLoad> {
+        let running: i64 = connection.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0 AND state IS NOT 'gone'",
+                store::RUNNING_SQL
+            ),
+            [],
+            |row| row.get(0),
+        )?;
+        let starting: i64 = connection.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0 AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.id AND e.kind IN ('started', 'restarted') AND e.at > ?1)",
+                store::RUNNING_SQL
+            ),
+            params![self.now() - START_SETTLE_SECS],
+            |row| row.get(0),
+        )?;
+        let floor = i64::from(self.inner.config.min_free_percent);
+        let needs_percent = if self.inner.config.total_ram_mb > 0 && running > 0 {
+            let estimate = store::run_stats(connection)?.ram_estimate_mb.max(0) as u64;
+            let cost = (estimate * 100).div_ceil(self.inner.config.total_ram_mb) as i64;
+            floor + cost * (starting + 1)
+        } else {
+            floor
+        };
+        Ok(QueueLoad {
+            running: running as usize,
+            starting,
+            needs_percent,
+        })
+    }
+
     pub(crate) async fn run_queue(&self) {
         let _guard = self.inner.tick_lock.lock().await;
         loop {
@@ -1245,34 +1288,15 @@ impl App {
                 break;
             }
             let next = self.with_db(|connection| {
-                let running: i64 = connection.query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0",
-                        store::RUNNING_SQL
-                    ),
-                    [],
-                    |row| row.get(0),
-                )?;
-                let starting: i64 = connection.query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0 AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.id AND e.kind IN ('started', 'restarted') AND e.at > ?1)",
-                        store::RUNNING_SQL
-                    ),
-                    params![self.now() - START_SETTLE_SECS],
-                    |row| row.get(0),
-                )?;
-                let ram_is_short = self.inner.config.total_ram_mb > 0 && {
-                    let estimate = store::run_stats(connection)?.ram_estimate_mb.max(0) as u64;
-                    let cost = (estimate * 100).div_ceil(self.inner.config.total_ram_mb) as i64;
-                    i64::from(free) - cost * (starting + 1)
-                        < i64::from(self.inner.config.min_free_percent)
-                };
-                let only_first_mate = if (ram_is_short && running > 0)
-                    || running as usize >= self.inner.config.max_running
-                {
-                    "AND first_mate = 1"
+                let load = self.queue_load(connection)?;
+                let only_first_mate = if load.running >= self.inner.config.max_running {
+                    "AND first_mate = 1".to_string()
+                } else if i64::from(free) >= load.needs_percent {
+                    String::new()
+                } else if load.starting > 0 {
+                    "AND first_mate = 1".to_string()
                 } else {
-                    ""
+                    format!("AND (first_mate = 1 OR {})", store::RESUMED_BY_HAND_SQL)
                 };
                 Ok(connection
                     .query_row(
@@ -1339,10 +1363,15 @@ impl App {
     }
 
     fn mark_gone_worker(&self, connection: &Connection, row: &SessionRow) -> Outcome<bool> {
-        let had_time_to_show = row
-            .started_at
+        let last_start: Option<i64> = connection.query_row(
+            "SELECT MAX(at) FROM events WHERE session_id = ?1 AND kind IN ('started', 'restarted', 'linked')",
+            params![row.id],
+            |row| row.get(0),
+        )?;
+        let had_time_to_show = last_start
+            .max(row.started_at)
             .is_some_and(|started_at| self.now() - started_at > GONE_AFTER_SECS);
-        if row.parent_id.is_none() || row.state.as_deref() == Some("gone") || !had_time_to_show {
+        if row.first_mate || row.state.as_deref() == Some("gone") || !had_time_to_show {
             return Ok(false);
         }
         let quiet_parent = store::parent_of_busy_worker(connection, row.id)?;

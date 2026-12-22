@@ -34,6 +34,7 @@ const ICON_PATHS = {
     </>
   ),
   message: <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />,
+  play: <path d="m6 3 14 9-14 9z" />,
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

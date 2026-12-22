@@ -8,7 +8,7 @@ use crate::store;
 const MOST_ENTRIES: usize = 30;
 const TIMELINE_SQL: &str = "SELECT events.at, events.kind, events.detail, sessions.id, sessions.title
     FROM events JOIN sessions ON sessions.id = events.session_id
-    WHERE (sessions.id = ?1 AND events.kind IN ('started', 'restarted', 'phase', 'waiting', 'answered', 'stopped', 'paused', 'resumed', 'done', 'error'))
+    WHERE (sessions.id = ?1 AND events.kind IN ('started', 'restarted', 'phase', 'waiting', 'answered', 'stopped', 'paused', 'resumed', 'reopened', 'linked', 'done', 'error'))
        OR (sessions.parent_id = ?1 AND (events.kind IN ('created', 'waiting', 'error') OR (events.kind = 'phase' AND events.detail = 'final')))
     ORDER BY events.at DESC, events.id DESC";
 

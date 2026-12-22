@@ -742,6 +742,24 @@ fn resume_one(id: i64, words: &[String]) -> Step<String> {
     if words.iter().any(|text| text.starts_with("--")) {
         return Err(fail(2, "usage: tb resume <id> [\"message\"]"));
     }
+    let current = expect_ok(
+        "GET",
+        &format!("/api/sessions/{id}"),
+        None,
+        &format!("session {id}"),
+    )?;
+    if current["phase"] == "done" {
+        if !words.is_empty() {
+            return Err(fail(2, "tb resume <id> on a Done session takes no message"));
+        }
+        expect_ok(
+            "POST",
+            &format!("/api/sessions/{id}/reopen"),
+            Some(json!({})),
+            &format!("session {id}"),
+        )?;
+        return Ok(format!("session {id} reopened"));
+    }
     let message = words.join(" ");
     let session = expect_ok(
         "POST",
@@ -1069,6 +1087,7 @@ const USAGE: &str = "usage:
   tb stop <id> | tb stop --all | tb resume <id> | tb resume --all
   tb pause [<id>] [\"why\"]             stop a ticket and keep it for later (no id: this pane)
   tb resume <id> [\"message\"]          continue it, and send Claude the message
+  tb resume <id>                      on a Done ticket: bring it back from History
   tb remind \"text\" [--due YYYY-MM-DD|tomorrow] | tb remind clear <id>
   tb group list | rename <id> <name> | merge <into> <from> | delete <id>
   tb hooks install | uninstall        Claude Code hooks in ~/.claude/settings.json

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import PhaseBar from "./PhaseBar";
-import { Group, Job, PHASES, PHASE_LABELS, Session, SessionWorker, formatEta, formatRam, formatRunTime } from "./api";
+import { Group, Job, PHASES, PHASE_LABELS, Session, SessionWorker, Status, formatEta, formatRam, formatRunTime } from "./api";
 import { getFamilyFooter, getPausedSince, getWatchingText, getWorkerPhaseText } from "./family";
 
 const BOARD_PHASES = PHASES.filter((phase) => phase !== "done");
@@ -9,6 +9,7 @@ interface BoardProps {
   sessions: Session[];
   groups: Group[];
   jobs: Job[];
+  status?: Status | null;
   queuePositions: Map<number, number>;
   sessionsById: Map<number, Session>;
   onSelect: (session: Session) => void;
@@ -21,6 +22,7 @@ interface CardProps {
   groupName: string;
   job: Job | undefined;
   queuePosition: number | undefined;
+  queueReason: string | null;
   sessionsById: Map<number, Session>;
   onSelect: (session: Session) => void;
   onOpenSession: (id: number) => void;
@@ -55,6 +57,14 @@ export function getActivityLine(session: Session, nowSeconds: number = Date.now(
   return session.activity?.text ?? null;
 }
 
+export function getQueueReason(session: Session, status: Status | null | undefined): string | null {
+  if (!session.queued || session.stopped || session.error || status?.queue_needs_percent === undefined) return null;
+  const free = status.ram_free_percent;
+  const needs = session.resumed_by_hand ? status.min_free_percent : status.queue_needs_percent;
+  if (free < needs) return `waits for RAM: needs ${needs}%, free ${free}%`;
+  return free < status.queue_needs_percent ? "starts soon, one per minute" : null;
+}
+
 function getRamText(session: Session): string | null {
   if (session.queued) return session.ram_estimate_mb == null ? null : `~${formatRam(session.ram_estimate_mb)}`;
   return session.ram_mb == null ? null : formatRam(session.ram_mb);
@@ -74,7 +84,7 @@ export function getWorkerSummary(workers: SessionWorker[]): string {
   return `${count} · ${working} working · ${final} final`;
 }
 
-function CardLines({ session, groupName, job, queuePosition }: Omit<CardProps, "sessionsById" | "onSelect" | "onOpenSession" | "onResume">) {
+function CardLines({ session, groupName, job, queuePosition, queueReason }: Omit<CardProps, "sessionsById" | "onSelect" | "onOpenSession" | "onResume">) {
   const watchingText = getWatchingText(session);
   const statusPill = watchingText === null ? getStatusPill(session, queuePosition) : null;
   const ramText = getRamText(session);
@@ -83,12 +93,15 @@ function CardLines({ session, groupName, job, queuePosition }: Omit<CardProps, "
   return (
     <>
       <span className="cell-title">{session.title}</span>
-      <span className="t-footnote subtle">{groupName}</span>
+      <span className="t-footnote subtle">
+        <span className="num">#{session.id}</span> · <span>{groupName}</span>
+      </span>
       {statusPill && (
         <span className={`pill card-pill ${statusPill.hue}`}>
           <span>{statusPill.label}</span>
         </span>
       )}
+      {queueReason && <span className="t-footnote subtle">{queueReason}</span>}
       {activityLine && (
         <span className="t-footnote subtle activity-line" data-testid="activity-line">
           {activityLine}
@@ -199,7 +212,7 @@ function Card({ sessionsById, onSelect, onOpenSession, onResume, ...lines }: Car
   );
 }
 
-export default function Board({ sessions, groups, jobs, queuePositions, sessionsById, onSelect, onOpenSession, onResume }: BoardProps) {
+export default function Board({ sessions, groups, jobs, status, queuePositions, sessionsById, onSelect, onOpenSession, onResume }: BoardProps) {
   const groupNames = new Map(groups.map((group) => [group.id, group.name]));
   const jobsById = new Map(jobs.map((job) => [job.id, job]));
 
@@ -221,6 +234,7 @@ export default function Board({ sessions, groups, jobs, queuePositions, sessions
                 groupName={groupNames.get(session.group_id) ?? ""}
                 job={session.job_id === null ? undefined : jobsById.get(session.job_id)}
                 queuePosition={queuePositions.get(session.id)}
+                queueReason={getQueueReason(session, status)}
                 sessionsById={sessionsById}
                 onSelect={onSelect}
                 onOpenSession={onOpenSession}

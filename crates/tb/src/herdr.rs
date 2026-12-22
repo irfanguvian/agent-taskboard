@@ -86,6 +86,25 @@ pub trait Herdr: Send + Sync {
     fn agent_list(&self) -> anyhow::Result<Vec<AgentInfo>>;
     fn attach_command(&self, name: &str) -> Vec<String>;
     fn workspace_close(&self, workspace_id: &str) -> anyhow::Result<()>;
+    fn workspace_rename(&self, _workspace_id: &str, _label: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn workspace_pane_count(&self, _workspace_id: &str) -> anyhow::Result<usize> {
+        Ok(1)
+    }
+    fn shares_workspace(&self, workspace_id: &str) -> bool {
+        self.workspace_pane_count(workspace_id)
+            .map_or(true, |count| count > 1)
+    }
+    fn pane_rename(&self, _pane_id: &str, _label: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn pane_close(&self, _pane_id: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn agent_rename(&self, _pane_id: &str, _name: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
     fn shell_pid(&self, pane_id: &str) -> anyhow::Result<u32>;
     fn pane_list(&self) -> anyhow::Result<Vec<HerdrPane>>;
     fn pane_terminals(&self) -> anyhow::Result<HashMap<String, String>> {
@@ -607,6 +626,35 @@ impl Herdr for CliHerdr {
     fn workspace_close(&self, workspace_id: &str) -> anyhow::Result<()> {
         self.forget_shell_pids_of_workspace(workspace_id);
         self.run(&["workspace", "close", workspace_id]).map(|_| ())
+    }
+
+    fn workspace_rename(&self, workspace_id: &str, label: &str) -> anyhow::Result<()> {
+        self.run(&["workspace", "rename", workspace_id, label])
+            .map(|_| ())
+    }
+
+    fn workspace_pane_count(&self, workspace_id: &str) -> anyhow::Result<usize> {
+        let value = self.run(&["workspace", "get", workspace_id])?;
+        value["result"]["workspace"]["pane_count"]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(|| anyhow::anyhow!("herdr workspace get: unexpected reply"))
+    }
+
+    fn pane_rename(&self, pane_id: &str, label: &str) -> anyhow::Result<()> {
+        let pane_id = self.inside_pane(pane_id);
+        self.run(&["pane", "rename", &pane_id, label]).map(|_| ())
+    }
+
+    fn pane_close(&self, pane_id: &str) -> anyhow::Result<()> {
+        self.forget_shell_pid_of_pane(pane_id);
+        let pane_id = self.inside_pane(pane_id);
+        self.run(&["pane", "close", &pane_id]).map(|_| ())
+    }
+
+    fn agent_rename(&self, pane_id: &str, name: &str) -> anyhow::Result<()> {
+        let pane_id = self.inside_pane(pane_id);
+        self.run(&["agent", "rename", &pane_id, name]).map(|_| ())
     }
 
     fn pane_list(&self) -> anyhow::Result<Vec<HerdrPane>> {

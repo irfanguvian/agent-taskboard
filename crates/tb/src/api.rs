@@ -137,6 +137,7 @@ pub fn router(app: App) -> Router {
         .route("/api/sessions/{id}/screen", get(screen))
         .route("/api/sessions/{id}/stop", post(stop))
         .route("/api/sessions/{id}/resume", post(resume))
+        .route("/api/sessions/{id}/reopen", post(reopen))
         .route("/api/sessions/{id}/pause", post(pause))
         .route("/api/pause", post(pause_pane))
         .route("/api/sessions/{id}/stop-workers", post(stop_workers))
@@ -411,6 +412,10 @@ async fn resume(State(app): State<App>, Path(id): Path<i64>, bytes: axum::body::
         body.message.as_deref(),
         body.focus,
     )?))
+}
+
+async fn reopen(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.reopen_session(id)?))
 }
 
 #[derive(Deserialize, Default)]

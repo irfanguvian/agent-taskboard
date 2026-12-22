@@ -152,6 +152,8 @@ const ADDED_OTHER_COLUMNS: [(&str, &str, &str); 3] = [
 
 pub const RUNNING_SQL: &str = "started_at IS NOT NULL AND phase NOT IN ('backlog', 'done')";
 pub const QUEUED_SQL: &str = "phase = 'backlog' AND stopped = 0";
+pub const BY_HAND: &str = "by hand";
+pub const RESUMED_BY_HAND_SQL: &str = "COALESCE((SELECT detail FROM events WHERE session_id = sessions.id AND kind IN ('resumed', 'reopened') ORDER BY id DESC LIMIT 1), '') = 'by hand'";
 const RUN_SAMPLE: i64 = 20;
 const MIN_PEAKS_FOR_ESTIMATE: usize = 3;
 const DEFAULT_RAM_ESTIMATE_MB: i64 = 900;
@@ -344,6 +346,28 @@ pub fn session_by_pane(connection: &Connection, pane: &str) -> anyhow::Result<Op
     )?
     .into_iter()
     .next())
+}
+
+pub fn is_opened_by_hand(connection: &Connection, id: i64) -> anyhow::Result<bool> {
+    let kind: Option<String> = connection
+        .query_row(
+            "SELECT kind FROM events WHERE session_id = ?1 AND kind IN ('agent_started', 'linked') ORDER BY id DESC LIMIT 1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(kind.as_deref() == Some("linked"))
+}
+
+fn is_resumed_by_hand(connection: &Connection, row: &SessionRow) -> anyhow::Result<bool> {
+    if !row.queued() {
+        return Ok(false);
+    }
+    Ok(connection.query_row(
+        &format!("SELECT {RESUMED_BY_HAND_SQL} FROM sessions WHERE id = ?1"),
+        params![row.id],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn waiting_is_shown(connection: &Connection, id: i64) -> anyhow::Result<bool> {
@@ -580,6 +604,7 @@ fn session_json_in(
         "done_check": row.done_check,
         "phase": row.phase,
         "queued": row.queued(),
+        "resumed_by_hand": is_resumed_by_hand(connection, row)?,
         "state": activity::state_shown(row.state.as_deref(), row.background.as_deref()),
         "waiting": family.waiting_since.contains_key(&row.id),
         "waiting_since": family.waiting_since.get(&row.id),

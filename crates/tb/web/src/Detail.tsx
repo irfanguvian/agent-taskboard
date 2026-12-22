@@ -196,6 +196,11 @@ export default function Detail({ session, sessionsById, groupName, mateUpdates, 
                   Resume
                 </button>
               )}
+              {isDone && !session.first_mate && (
+                <button type="button" className="btn btn-gray btn-sm" disabled={busy} onClick={() => runAction("reopen")}>
+                  Resume
+                </button>
+              )}
               {!isDone && (
                 <button type="button" className="btn btn-gray btn-sm" disabled={busy} onClick={() => runAction("done")}>
                   Done

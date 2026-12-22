@@ -9,6 +9,7 @@ pub mod core;
 mod folders;
 mod groups;
 pub mod herdr;
+mod link;
 mod notes;
 mod pages;
 mod pause;
@@ -19,7 +20,7 @@ pub mod system;
 pub mod terminal;
 mod timeline;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -87,6 +88,8 @@ pub(crate) struct Inner {
     pub(crate) tick_lock: tokio::sync::Mutex<()>,
     pub(crate) kick: Notify,
     pub(crate) focus_after_start: Mutex<HashSet<i64>>,
+    pub(crate) opened_panes: Mutex<HashMap<String, link::OpenedPane>>,
+    pub(crate) named_workspaces: Mutex<HashMap<i64, (String, String)>>,
     pub(crate) changed: tokio::sync::broadcast::Sender<String>,
 }
 
@@ -121,6 +124,8 @@ impl App {
                 tick_lock: tokio::sync::Mutex::new(()),
                 kick: Notify::new(),
                 focus_after_start: Mutex::new(HashSet::new()),
+                opened_panes: Mutex::new(HashMap::new()),
+                named_workspaces: Mutex::new(HashMap::new()),
                 changed,
             }),
         })
@@ -131,10 +136,12 @@ impl App {
     }
 
     pub async fn tick(&self) {
+        self.link_opened_panes().await;
         self.run_queue().await;
     }
 
     pub async fn poll(&self) {
+        self.link_opened_panes().await;
         self.poll_herdr().await;
         self.sync_herdr_panes().await;
         self.measure_ram().await;

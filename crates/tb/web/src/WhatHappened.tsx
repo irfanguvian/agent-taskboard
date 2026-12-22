@@ -9,6 +9,8 @@ const SENTENCES: Record<string, string> = {
   answered: "You answered",
   stopped: "Stopped",
   resumed: "Resumed",
+  reopened: "Back from History",
+  linked: "Opened in herdr",
   done: "Done",
 };
 

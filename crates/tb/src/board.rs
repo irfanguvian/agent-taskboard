@@ -44,6 +44,7 @@ impl App {
         else {
             return;
         };
+        self.name_ticket_workspaces().await;
         let owned = self.with_db(|connection| {
             let mut statement = connection
                 .prepare("SELECT pane_id FROM sessions WHERE pane_id IS NOT NULL AND (closed = 0 OR error IS NOT NULL)")?;

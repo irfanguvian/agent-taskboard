@@ -100,6 +100,7 @@ export interface Session {
   done_check: string | null;
   phase: Phase;
   queued: boolean;
+  resumed_by_hand?: boolean;
   stopped: boolean;
   closed: boolean;
   paused?: boolean;
@@ -145,6 +146,7 @@ export interface Status {
   ram_free_percent: number;
   max_running: number | null;
   min_free_percent: number;
+  queue_needs_percent?: number;
   sessions_ram_mb: number;
   ram_estimate_mb: number;
 }

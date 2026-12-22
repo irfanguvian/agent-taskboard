@@ -47,6 +47,14 @@ export default function History({ sessions, groups, onOpen, onChanged }: History
     onChanged();
   }
 
+  async function reopenSession(sessionId: number) {
+    setBusy(true);
+    const error = await sendRequest(`/api/sessions/${sessionId}/reopen`, "POST");
+    setBusy(false);
+    setFailure(error);
+    if (error === null) onChanged();
+  }
+
   if (sessions.length === 0) {
     return (
       <div className="card empty-state">
@@ -106,6 +114,17 @@ export default function History({ sessions, groups, onOpen, onChanged }: History
                   )}
                 </div>
                 <div className="history-links" onClick={(event) => event.stopPropagation()}>
+                  {!session.first_mate && (
+                    <button
+                      type="button"
+                      className="btn btn-tinted btn-sm"
+                      disabled={busy}
+                      onClick={() => reopenSession(session.id)}
+                    >
+                      <Icon name="play" />
+                      Resume
+                    </button>
+                  )}
                   <CopyText label="Resume" text={session.copy.resume} testId="copy-resume" emptyText="no claude session yet" />
                   {verdictPage && (
                     <a href={`/api/pages/${verdictPage.id}`} target="_blank" rel="noopener noreferrer">

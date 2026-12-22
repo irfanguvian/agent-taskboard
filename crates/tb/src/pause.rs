@@ -245,7 +245,8 @@ impl App {
                     "UPDATE sessions SET stopped = 0, error = NULL, paused_at = NULL, pause_note = NULL WHERE id = ?1",
                     params![one],
                 )?;
-                store::add_event(&transaction, one, "resumed", "", self.now())?;
+                let detail = if one == id { store::BY_HAND } else { "" };
+                store::add_event(&transaction, one, "resumed", detail, self.now())?;
             }
             if message.is_some() {
                 transaction.execute(
@@ -266,6 +267,32 @@ impl App {
         {
             asked.insert(id);
         }
+        self.changed("sessions");
+        self.kick();
+        Ok(value)
+    }
+
+    pub fn reopen_session(&self, id: i64) -> Outcome<Value> {
+        let value = self.with_db(|connection| {
+            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
+            if row.phase != "done" {
+                return Err(Fail::Bad("session is not done".into()));
+            }
+            if row.first_mate {
+                return Err(Fail::Bad(
+                    "the First mate is not reopened; start a new one".into(),
+                ));
+            }
+            let transaction = connection.unchecked_transaction()?;
+            transaction.execute(
+                "UPDATE sessions SET phase = 'backlog', stopped = 0, stop_phase = 'final', ended_at = NULL, error = NULL, pending_message = NULL, eta_at = NULL, state = NULL WHERE id = ?1",
+                params![id],
+            )?;
+            store::add_event(&transaction, id, "reopened", store::BY_HAND, self.now())?;
+            transaction.commit()?;
+            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
+            Ok(store::session_json(connection, &row)?)
+        })?;
         self.changed("sessions");
         self.kick();
         Ok(value)
