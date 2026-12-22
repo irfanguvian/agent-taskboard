@@ -128,7 +128,9 @@ async fn p3_resume_opens_the_same_conversation_and_waits_for_the_user() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(matches!(&calls[0], Call::WorkspaceCreate { .. }));
     match &calls[1] {
-        Call::AgentStart { args, .. } => assert_eq!(args[3..], ["--resume", "abc-123"]),
+        Call::AgentStart { args, .. } => {
+            assert_eq!(args[3..], ["--effort", "high", "--resume", "abc-123"])
+        }
         other => panic!("second call {other:?}"),
     }
     let session = t.session(1).await;

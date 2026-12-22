@@ -36,6 +36,7 @@ pub struct Config {
     pub page_idle_secs: i64,
     pub start_retry_wait: std::time::Duration,
     pub model: String,
+    pub effort: String,
     pub user_skills_dir: PathBuf,
     pub check_repo_folders: bool,
     pub home_dir: PathBuf,
@@ -53,7 +54,8 @@ impl Config {
             min_free_percent: 25,
             page_idle_secs: 30 * 60,
             start_retry_wait: std::time::Duration::from_secs(1),
-            model: "claude-opus-5-5".to_string(),
+            model: "claude-opus-5-6".to_string(),
+            effort: "high".to_string(),
             user_skills_dir: Path::new(&std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
                 .join(".claude")
                 .join("skills"),

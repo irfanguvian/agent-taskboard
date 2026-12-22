@@ -61,7 +61,9 @@ async fn q1_stop_frees_the_pane_and_resume_restarts_claude_with_resume() {
                 args: strings(&[
                     "--dangerously-skip-permissions",
                     "--model",
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
+                    "--effort",
+                    "high",
                     "--resume",
                     "abc-123"
                 ]),

@@ -17,10 +17,10 @@ fn strings(items: &[&str]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn e2_sessions_and_first_mate_start_on_opus_5_5_by_default() {
+async fn e2_sessions_and_first_mate_start_on_opus_5_6_high_effort_by_default() {
     assert_eq!(
         tb::Config::new(std::path::Path::new("/work/data")).model,
-        "claude-opus-5-5"
+        "claude-opus-5-6"
     );
     let t = test_app();
     t.started_session("Fix login", "/work/repos/shop").await;
@@ -29,7 +29,9 @@ async fn e2_sessions_and_first_mate_start_on_opus_5_5_by_default() {
     let expected = strings(&[
         "--dangerously-skip-permissions",
         "--model",
-        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "--effort",
+        "high",
     ]);
     assert_eq!(
         start_args(&t.herdr.calls()),
@@ -46,7 +48,9 @@ async fn e2_model_comes_from_the_config() {
         vec![strings(&[
             "--dangerously-skip-permissions",
             "--model",
-            "test-model"
+            "test-model",
+            "--effort",
+            "high"
         ])]
     );
 }

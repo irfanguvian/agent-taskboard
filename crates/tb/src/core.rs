@@ -1164,6 +1164,8 @@ impl App {
                 "--dangerously-skip-permissions".to_string(),
                 "--model".to_string(),
                 self.inner.config.model.clone(),
+                "--effort".to_string(),
+                self.inner.config.effort.clone(),
             ];
             if let Some(claude_id) = &resume_id {
                 args.push("--resume".to_string());

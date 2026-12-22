@@ -40,7 +40,9 @@ async fn h1_reopen_a_done_session_restarts_claude_with_resume_and_lands_in_final
                 args: strings(&[
                     "--dangerously-skip-permissions",
                     "--model",
-                    "claude-opus-5-5",
+                    "claude-opus-5-6",
+                    "--effort",
+                    "high",
                     "--resume",
                     "abc-123"
                 ]),
