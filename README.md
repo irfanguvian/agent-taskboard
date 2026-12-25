@@ -1,96 +1,113 @@
 # agent-taskboard
 
-A local board for running many Claude Code sessions in parallel on one Mac.
+**One place to send all your Claude Code work.** Type what you want, or press a button. The board finds the project, starts a real Claude Code session, and calls you only when it needs an answer. Your attention stays on your own work.
 
-<p align="center"><img src="docs/media/agent-taskboard.svg" alt="Animation: you give the First mate one job, it splits the job into parts, you approve once, and each part runs as its own Claude Code session in a herdr pane while its card moves from Backlog to Final" width="100%"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/taskboard-dark.svg">
+    <img src="docs/media/taskboard-light.svg" width="100%" alt="Animation: you type a prompt without a folder and press Run, the board finds the project and starts it. A button starts a second run. One run asks a question, you answer Yes with one click. Both results land under Ready to Read, and quiet runs go to sleep and give the RAM back.">
+  </picture>
+</p>
 
-`tb` is one small Rust binary. It starts each task as a normal, interactive `claude` session in its own herdr pane and git worktree. It tracks every session's phase through Claude Code hooks, and serves a board where you can watch and type into each session's live terminal. A **First mate** session splits a bigger job into parallel parts, files them on the board, and reports when they are done.
+`tb` is one small Rust program that runs on your own Mac. Every run is a normal Claude Code session in a terminal you can open, read and type into. The terminal way of working stays: you can still open sessions yourself, and the board shows them too.
+
+## What you can do
+
+### Send work without picking a folder
+
+Write the prompt and press Run (⌘↵). Two votes look for the project: the words of your earlier prompts, and one short question to Claude Haiku.
+
+- **Both agree:** the run starts. For 4 seconds you can still stop it or pick another project.
+- **They don't agree, or the prompt can touch something live:** the board shows the three most likely projects and waits for your pick.
+
+From a terminal it is `tb go "the login page is broken after the update"`.
+
+### Put repeated work on a button
+
+A button is a saved prompt with its project. Press it when you need it, or let it repeat: every few hours or once a day, between two times, on the days you choose.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/repeat-dark.webp">
+    <img src="docs/media/repeat-light.webp" width="520" alt="The sheet of the button Shop Report: it runs in Web Shop, repeats every 3 hours from 10:00 until 22:00, Monday to Friday">
+  </picture>
+</p>
+
+- The next run counts from the latest one, also when you pressed the button yourself.
+- Lid closed: nothing starts. Open it, and one run starts, not all the missed ones.
+- A button never runs twice at the same time.
+
+### Answer and read in one place
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/home-dark.webp">
+  <img src="docs/media/home-light.webp" width="100%" alt="Home: the box to send work, six buttons, three running sessions, two questions with answer buttons, two results and one reminder">
+</picture>
+
+- **Needs You** shows each question. Click an answer or write your own. The Mac plays one sound when something needs you, and no sound for the rest.
+- **Ready to Read** shows each finished run with its result in one line. If the run changed code, one click tells it to commit and push.
+- **Running** shows what each session does now, its RAM and its time. Sessions you opened yourself in herdr are in the list. The board never stops or moves them.
+
+### Open the real session
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/terminal-dark.webp">
+  <img src="docs/media/terminal-light.webp" width="100%" alt="A session with its live terminal: Claude Code fixed the login page, ran the tests and asks to push">
+</picture>
+
+Click a run to see its live terminal, type into it, or open the same session in [herdr](https://herdr.dev). It is one session everywhere, so you can start on the board and go on in your terminal.
+
+### Check your prompts when a new model comes out
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/audit-dark.webp">
+  <img src="docs/media/audit-light.webp" width="100%" alt="The report of a prompt audit: three changes with file and line, nothing is changed yet, and a button to approve">
+</picture>
+
+Prompt Audit checks your global rules, and the rules and skills of every project, with Claude Code's `/doctor prompt-audit`. It only reports first. A place changes after you press Approve for that place, and never before.
+
+### Keep it in its own full screen
+
+`mac/install.sh` builds a small window app for the board. It opens in its own full-screen desktop, and ⌥Space jumps to it from any app and back.
+
+## How it works
 
 ```mermaid
 flowchart LR
-  U[You] -->|a job| M[First mate session]
-  M -->|split on one page, you approve once| U
-  M -->|tb job| T[tb serve]
-  T -->|worktree + claude pane| H[herdr]
-  H --> S1[session: part 1]
-  H --> S2[session: part 2]
-  S1 -->|hooks, tb phase, tb waiting| T
-  S2 -->|hooks, tb phase, tb waiting| T
-  T -->|board + live terminal| B[Browser]
-  T --> D[(SQLite)]
+  U[You: box, button or tb go] --> T[tb on your Mac]
+  C[Repeat] --> T
+  T -->|project found, enough RAM| S[Claude Code session in herdr]
+  S -->|question| N[Needs You, one sound]
+  N -->|your answer| S
+  S -->|finished| R[Ready to Read]
+  R -->|10 quiet minutes| Z[Asleep, the RAM is free again]
+  Z -->|your next message| S
 ```
+
+- **RAM decides, not a fixed number.** What you start yourself begins while 12% of the RAM is free. Repeats and other automatic work keep more room and wait in a queue. Free RAM is counted the way Activity Monitor does it, every few seconds.
+- **Quiet runs sleep.** Ten minutes after a run finished, its Claude closes and gives the RAM back. The conversation is kept, and your next message wakes it.
+- **tb learns your projects by itself.** It reads the folders from Claude Code's own history on your Mac. You don't fill in a list.
+- **Hooks keep it in step.** `tb hooks install` adds Claude Code hooks, so the board knows when a session works, asks or finishes.
+
+## Rules that keep you safe
+
+- **Only this Mac.** tb listens on `127.0.0.1` and refuses other computers and other websites. It has no login: it is made for one person on their own Mac.
+- **A run that started by itself asks first** before it pushes, merges, deploys or publishes.
+- **No lost work.** A run asks before it throws away changes in a folder where another session worked in the last hour.
+- **Heavy commands wait** while RAM is low. After five minutes the run asks you.
+- **Know this before you start:** tb starts Claude Code with `--dangerously-skip-permissions`, so it does not ask for each command. Use it only for projects you trust.
 
 ## Before you start
 
-You need these on your Mac. tb only runs them; it does not install them for you.
+You need these on your Mac. tb uses them, it does not install them for you.
 
-- [ ] **macOS.** tb reads free RAM with `sysctl` and `vm_stat`, plays alerts with `afplay`, and opens pages with `open`.
-- [ ] **[Claude Code](https://github.com/anthropics/claude-code)** (the `claude` CLI), logged in. Every session is a real `claude`.
-- [ ] **[herdr](https://herdr.dev)** ([source](https://github.com/ogulcancelik/herdr)), the terminal workspace that holds each session's pane: `brew install herdr`.
-- [ ] **git.** Each part gets its own worktree and `tb/<id>-<title>` branch.
+- [ ] **macOS** (13 or newer for the window app), with the Xcode Command Line Tools: `xcode-select --install`.
+- [ ] **[Claude Code](https://github.com/anthropics/claude-code)** (the `claude` command), logged in.
+- [ ] **[herdr](https://herdr.dev)** ([source](https://github.com/ogulcancelik/herdr)), the terminal workspace that holds each session: `brew install herdr`.
+- [ ] **git**.
 - [ ] **[Rust](https://rustup.rs)** (stable, edition 2024) to build `tb`.
-- [ ] **[Node.js](https://nodejs.org) 20+ and npm** to build the board UI. `npx` also runs `lavish-axi` for review pages.
-- [ ] **[lavish-axi](https://github.com/kunchenguid/lavish-axi)** (optional, run through `npx`): the plan and verdict pages that the First mate shows you.
-- [ ] **[gitleaks](https://github.com/gitleaks/gitleaks)** (only if you contribute): the pre-push leak gate uses it.
-
-## Skills
-
-Sessions are plain Claude Code, so they use whatever skills you have in `~/.claude/skills`. tb itself asks for two:
-
-| Skill | Used for | Where to get it |
-|---|---|---|
-| `firstmate` | the First mate's orchestrator and read-only helper modes | in this repo: [`skills/firstmate`](skills/firstmate/SKILL.md). Copy it: `cp -R skills/firstmate ~/.claude/skills/`. Written by me; more of my skills are in [ig-skills](https://github.com/irfanguvian/ig-skills). |
-| `lavish` | plan and verdict pages you can comment on | by Kun Chen: [kunchenguid/lavish-axi](https://github.com/kunchenguid/lavish-axi) |
-
-## What we built
-
-Taskboard v2 is a rebuild of v1 from scratch.
-- **v1** was a Node daemon. It ran headless `claude -p` jobs through a fixed pipeline of phases, gates and recovery scripts.
-- **v2** drops that machinery. The work is plain Claude Code that you can see and steer, and the board only starts, tracks and links the sessions.
-
-| | v1 (Node) | v2 (Rust) |
-|---|---|---|
-| Sessions | headless `claude -p` runs, output read from logs | interactive `claude` in herdr panes; watch and type in the browser |
-| Engine | Node daemon, about 64 000 lines incl. tests and scripts | one Rust binary: about 8 100 lines of code, 8 700 of tests; React UI about 3 200 |
-| Memory at idle | about 58 MB (measured on v1's daemon) | about 4 MB (measured at v2.0: 3.9 MB RSS under launchd) |
-| Parallel work | pipeline lanes inside the daemon | First mate splits a job; tb starts the parts when RAM allows |
-| Each part's code | worker sandboxes | its own git worktree and branch `tb/<id>-<title>` |
-| Install | Node, npm, many scripts, launchd template | `cargo build`, one binary, one launchd entry |
-
-## Main features
-
-- **Board with six columns:** Backlog → Planning → Working → Reviewing → Final → Done, grouped by repo. A session moves itself with `tb phase`; only a person presses Done.
-- **Live terminal in the browser:** click a card to open its session below the board, with the real Claude Code screen (xterm over a WebSocket). You can type into it, send a message, or copy the `herdr agent focus` or `claude --resume` command.
-- **First mate:**
-  - It summarises all sessions.
-  - It splits a job into parts that don't touch the same files, and shows the split on one review page.
-  - After your OK, it files the parts with `tb job` and writes one job verdict when they are Final.
-- **Safe queue:** tb starts the next session only while free RAM stays above 12% after about 500 MB for each session that starts. Heavy test runs are not counted: run them one at a time if your Mac is small. Free RAM is counted like Activity Monitor (app, wired and compressed memory), and each session's RAM is its real footprint. A queued card says why it waits ("needs 19%, free 15%"). A ticket you resume by hand starts as soon as free RAM is above 12%. The First mate never takes a slot and goes first.
-- **Start that just works:** tb makes the worktree, starts Claude, answers the folder trust dialog, and sends the first prompt. A new pane that isn't ready yet is tried again; Retry reuses the worktree.
-- **Waiting you can't miss:** a session is marked waiting when it asks you something, when Claude Code sends a notification, when herdr sees it blocked, or while `tb waiting -- <command>` runs. The card turns orange, the tab title counts waiting sessions, and the Mac plays one sound per change.
-- **Pages kept:** a plan or verdict page named with `--page` is linked on the card. After 30 idle minutes tb saves a copy and closes the live page; the saved copy is still served.
-- **History:** Done sessions stay listed with their resume command. Resume (or `tb resume <id>`) brings a Done ticket back to the board and continues the same Claude conversation.
-- **Opened by hand, still tracked:** if you run `claude --resume` for a ticket in your own herdr pane, tb links that pane to the ticket. Closing it closes only that pane, never a workspace you share with other panes.
-- **Easy to find:** each card shows its ticket number, and the herdr workspace, pane and agent carry the ticket name.
-- **Hooks in one command:** `tb hooks install` adds the Claude Code hooks to your settings. It keeps your file's link, key order and mode, and makes a backup.
-
-## Improvements in this round
-
-A real 2-part job ran through the First mate, and a fresh code review checked the whole build. What changed because of them:
-
-- **Only this computer may use tb:**
-  - tb listens on `127.0.0.1`, and refuses a peer that isn't this Mac.
-  - The Host must be local, and an Origin, when sent, must be the board's own.
-  - A web page on another site, a DNS rebinding trick, or a cross-site terminal connection gets `403`.
-- **Nothing sensitive kept in the browser:** API answers are not cached, the board can't be framed, and it keeps nothing in browser storage or cookies.
-- **Pages served safely:** a page must be a real `.html` file with no `..`, and it is served sandboxed.
-- **More robust:**
-  - `tb waiting` runs your command even when tb is down.
-  - Retry never starts Claude twice.
-  - A page that can't be saved stops after 3 tries.
-  - The RAM check fails safe.
-  - Notification processes are cleaned up.
-- **Proof:** every rule has a test written before the fix, and each fix was broken on purpose to see its test fail (14 of 14 caught).
+- [ ] **[Node.js](https://nodejs.org) 20+ and npm** to build the screens. `npx` also runs `lavish-axi` for review pages.
+- [ ] **[gitleaks](https://github.com/gitleaks/gitleaks)**, only if you contribute: the check before each push uses it.
 
 ## Install
 
@@ -105,34 +122,67 @@ tb hooks install
 tb serve
 ```
 
-Then open http://127.0.0.1:7777 (or run `tb open`).
+Then open http://127.0.0.1:7777 (or run `tb open`). For the full-screen window, run `sh mac/install.sh` and open `~/Applications/Taskboard.app`.
 
-- Build the UI first: `cargo build` embeds `crates/tb/web/dist` into the binary.
-- Copy to a new name, then move it into place. On macOS, copying over a running binary keeps the old code signature, and the new one gets killed.
+- Build the screens first: `cargo build` puts `crates/tb/web/dist` into the program.
+- Copy to a new name, then move it into place. On macOS, copying over a running program keeps the old code signature, and the new one gets killed.
 - `tb hooks install` adds the hooks to `~/.claude/settings.json` and keeps a backup. `tb hooks uninstall` takes them out.
+- Sessions start on Opus 5.6 with effort high. Change it at the bottom left of the board, or with `tb model`.
 - `TB_HOME` sets the data folder (default `~/.taskboard2`), `TB_URL` reaches tb on another port.
-- Every session starts on `claude-opus-5-6` with effort high. Set `TB_MODEL` for `tb serve` to use another model.
-- tb listens on `127.0.0.1` only and refuses any other computer. It has no login: it is made for one person on their own Mac.
 
-## CLI
+## Bigger jobs: tickets and the First mate
+
+A run is one prompt. For work that needs a plan, press New on the Board. A ticket moves itself through six columns, and only you press Done.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/board-dark.webp">
+  <img src="docs/media/board-light.webp" width="100%" alt="The board with the columns Backlog, Planning, Working, Reviewing and Final. One ticket has three workers, one ticket waits for its plan page">
+</picture>
+
+- **The First mate** plans the ticket on one page and waits for your approval. It splits big work into parts that don't touch the same files.
+- **Each part** is its own session with its own git worktree and branch `tb/<id>-<title>`.
+- **Plan and verdict pages** are linked on the card. After 30 quiet minutes tb keeps a copy and closes the live page.
+- **History** keeps every finished session. Resume brings it back with the same conversation.
+
+## Commands
 
 | Command | What it does |
 |---|---|
 | `tb serve [--port N]`, `tb open` | run the board; open it in the browser |
-| `tb new <title> [--repo <path>] [--prompt <text>]` | queue a session |
-| `tb job --file <job.json>` | queue a job of parallel parts |
+| `tb go [--in <project>] [--force] <prompt>` | send a run, like the box on Home. `--force` starts it although RAM is low |
+| `tb model [<model>] [<effort>]` | show or change the model of new sessions |
+| `tb new <title> [--repo <path>] [--prompt <text>]` | make a ticket |
+| `tb job --file <job.json>` | make a job of parallel parts |
 | `tb list`, `tb status` | sessions; running, queued, waiting, RAM |
 | `tb send <id> <text>`, `tb read <id> [--lines N]`, `tb done <id>` | talk to, read, or close a session |
-| `tb priority <id> top\|up\|down` | reorder the queue |
-| `tb stop <id>\|--all`, `tb pause [<id>] ["why"]`, `tb resume <id>\|--all ["message"]` | free a slot and come back later; `tb resume <id>` on a Done ticket brings it back from History |
-| `tb remind "text" [--due YYYY-MM-DD\|tomorrow]` | a reminder on the board |
-| `tb mate` | start (or show) the First mate |
-| `tb group list\|rename\|merge\|delete` | groups (one per repo) |
+| `tb priority <id> top\|up\|down` | change the order of the queue |
+| `tb stop <id>\|--all`, `tb pause [<id>] ["why"]`, `tb resume <id>\|--all ["message"]` | free the RAM and go on later; `tb resume <id>` on a Done ticket brings it back from History |
+| `tb remind "text" [--due YYYY-MM-DD\|tomorrow]` | a reminder on Home |
+| `tb mate` | start (or show) the read-only helper that answers questions about your sessions |
+| `tb group list\|rename\|merge\|delete` | groups of repos |
 | `tb hooks install\|uninstall` | add or remove the Claude Code hooks |
 | `tb phase <planning\|working\|reviewing\|final> [--page <html>]` | inside a session: move its card |
-| `tb waiting [--page <html>] [-- <command>]` | inside a session: mark waiting while the command runs |
+| `tb waiting [--page <html>] [-- <command>]` | inside a session: mark it waiting while the command runs |
 | `tb title "text"`, `tb eta HH:MM` | inside a session: name the card, set a finish time |
-| `tb update "text"`, `tb next "Ticket \| why"` | First mate only: a note on the board, the tickets that wait |
+| `tb update "text"`, `tb next "Ticket \| why"` | First mate only: a note on the card, the tickets that wait |
+
+## Skills
+
+Sessions are plain Claude Code, so they use the skills you have in `~/.claude/skills`. tb itself asks for two, and only for tickets:
+
+| Skill | Used for | Where to get it |
+|---|---|---|
+| `firstmate` | planning a ticket, splitting it and steering the parts | in this repo: [`skills/firstmate`](skills/firstmate/SKILL.md). Written by me; more of my skills are in [ig-skills](https://github.com/irfanguvian/ig-skills) |
+| `lavish` | plan and verdict pages you can comment on | by Kun Chen: [kunchenguid/lavish-axi](https://github.com/kunchenguid/lavish-axi) |
+
+## From v1 to v2
+
+| | v1 (Node) | v2 (Rust) |
+|---|---|---|
+| Sessions | headless `claude -p` runs, output read from logs | real Claude Code sessions you can watch and type into |
+| Engine | a daemon with fixed phases and gates, about 64 000 lines with tests and scripts | one program: about 16 000 lines of Rust and 6 400 of React, with 18 000 lines of tests |
+| RAM of the board | about 58 MB | about 12 MB |
+| How work starts | write a ticket | type, press a button, or let it repeat |
 
 ## Develop
 
@@ -143,6 +193,8 @@ cargo test -p tb -- --test-threads=2
 cd crates/tb/web && npx tsc --noEmit && npx vitest run
 ```
 
-- The tests use a fake herdr, so no real herdr pane or `claude` session starts.
-- `scripts/install-git-hooks` puts a pre-push hook in place. It runs `scripts/leak-check`: gitleaks plus your own list of words that must never be pushed, one per line, in `~/.taskboard/leak-denylist.txt` (or `TB_DENYLIST`).
-- The product rules are in `docs/prd.md`, the UI rules in `design/DESIGN.md`.
+- The tests use a fake herdr, so no real terminal and no `claude` session starts.
+- Tests are written first and fail before the code is there. The code was also broken on purpose in 71 places: the tests catch all 71.
+- `scripts/install-git-hooks` adds a check before each push. It runs `scripts/leak-check`: gitleaks plus your own list of words that must never be pushed, one per line, in `~/.taskboard/leak-denylist.txt` (or `TB_DENYLIST`).
+- The product rules are in `docs/prd.md`, the look in `design/DESIGN.md`.
+- Every project, name and number in the pictures is made up.
