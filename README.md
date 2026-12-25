@@ -180,8 +180,8 @@ Sessions are plain Claude Code, so they use the skills you have in `~/.claude/sk
 | | v1 (Node) | v2 (Rust) |
 |---|---|---|
 | Sessions | headless `claude -p` runs, output read from logs | real Claude Code sessions you can watch and type into |
-| Engine | a daemon with fixed phases and gates, about 64 000 lines with tests and scripts | one program: about 16 000 lines of Rust and 6 400 of React, with 18 000 lines of tests |
-| RAM of the board | about 58 MB | about 12 MB |
+| Engine | a daemon with fixed phases and gates, about 64,000 lines with tests and scripts | one program: about 16,000 lines of Rust and 6,400 of React, with 18,000 lines of tests |
+| RAM of the board | about 58 MB | about 14 MB |
 | How work starts | write a ticket | type, press a button, or let it repeat |
 
 ## Develop
