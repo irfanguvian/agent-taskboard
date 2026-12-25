@@ -1,3 +1,4 @@
+import { ReactNode } from "react";
 import { WAITING_ON } from "./Board";
 import { Session, formatRunTime } from "./api";
 import { getNeedAction } from "./family";
@@ -30,6 +31,36 @@ export function NeedButton({ session, fallbackLabel, onFallback }: NeedButtonPro
   );
 }
 
+interface NeedTicketProps {
+  session: Session;
+  place: string | undefined;
+  hasPill?: boolean;
+  children: ReactNode;
+}
+
+export function NeedTicket({ session, place, hasPill = false, children }: NeedTicketProps) {
+  return (
+    <div className="need" data-testid={`need-${session.id}`}>
+      {hasPill && (
+        <span className="pill hue-peach">
+          <span>Needs You</span>
+        </span>
+      )}
+      <div className="need-text">
+        <span className="cell-title">{session.title}</span>
+        <span className="cell-sub">
+          {getNeedText(session)}
+          {place ? ` · ${place}` : ""}
+        </span>
+      </div>
+      {session.waiting_since != null && (
+        <span className="t-footnote need-since num">{formatRunTime(Date.now() / 1000 - session.waiting_since)}</span>
+      )}
+      {children}
+    </div>
+  );
+}
+
 interface NeedsYouProps {
   sessions: Session[];
   groupNames: Map<number, string>;
@@ -39,27 +70,11 @@ interface NeedsYouProps {
 export default function NeedsYou({ sessions, groupNames, onOpenSession }: NeedsYouProps) {
   return (
     <section className="needs" aria-label="Needs You">
-      {sessions.map((session) => {
-        const place = session.parent?.title ?? groupNames.get(session.group_id);
-        return (
-          <div key={session.id} className="need" data-testid={`need-${session.id}`}>
-            <span className="pill hue-peach">
-              <span>Needs You</span>
-            </span>
-            <div className="need-text">
-              <span className="cell-title">{session.title}</span>
-              <span className="cell-sub">
-                {getNeedText(session)}
-                {place ? ` · ${place}` : ""}
-              </span>
-            </div>
-            {session.waiting_since != null && (
-              <span className="t-footnote need-since num">{formatRunTime(Date.now() / 1000 - session.waiting_since)}</span>
-            )}
-            <NeedButton session={session} fallbackLabel="Open Session" onFallback={() => onOpenSession(session.id)} />
-          </div>
-        );
-      })}
+      {sessions.map((session) => (
+        <NeedTicket key={session.id} session={session} place={session.parent?.title ?? groupNames.get(session.group_id)} hasPill>
+          <NeedButton session={session} fallbackLabel="Open Session" onFallback={() => onOpenSession(session.id)} />
+        </NeedTicket>
+      ))}
     </section>
   );
 }

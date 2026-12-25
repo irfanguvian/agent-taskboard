@@ -143,13 +143,13 @@ describe("v2.1 board", () => {
     expect(within(card).getByText("Fix login").classList.contains("pill")).toBe(false);
   });
 
-  it("U11 E4: groups are filter chips in the toolbar and rename lives in a Groups dialog", async () => {
+  it("U11 E4: the toolbar has no group chips and rename lives in a Groups dialog", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByTestId("card-1");
     expect(screen.queryByRole("complementary", { name: "Groups" })).toBeNull();
     const toolbar = screen.getByTestId("toolbar");
-    for (const id of ["group-all", "group-1", "group-2"]) expect(within(toolbar).getByTestId(id)).toBeInTheDocument();
+    for (const id of ["group-all", "group-1", "group-2"]) expect(within(toolbar).queryByTestId(id)).toBeNull();
     await user.click(within(toolbar).getByRole("button", { name: "Edit groups" }));
     const dialog = await screen.findByRole("dialog", { name: "Groups" });
     const field = within(dialog).getByLabelText("Rename shop");
@@ -222,16 +222,18 @@ describe("v2.1 board", () => {
     expect(within(detail).queryByLabelText("Message to the session")).toBeNull();
   });
 
-  it("U17 E10: the Reminders tab lists reminders read-only with a Clear tick", async () => {
+  it("U17 E10: Home lists the due reminders read-only with a Clear tick, and the Reminders tab is gone", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByTestId("tab-reminders"));
+    await user.click(await screen.findByTestId("tab-home"));
+    expect(screen.queryByTestId("tab-reminders")).toBeNull();
     const first = await screen.findByTestId("reminder-1");
     expect(first).toHaveTextContent("Push harbor branch");
     expect(first).toHaveTextContent("2026-12-09");
     expect(first).toHaveTextContent("Fix login");
     expect(screen.getByTestId("reminder-2")).toHaveTextContent("Ask the team");
-    expect(screen.queryByRole("textbox")).toBeNull();
+    const reminders = screen.getByRole("region", { name: "Reminders" });
+    expect(within(reminders).queryByRole("textbox")).toBeNull();
     await user.click(within(first).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(posted("/api/reminders/1/clear").length).toBe(1));
   });

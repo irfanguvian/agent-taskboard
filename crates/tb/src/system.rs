@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 pub trait MemoryProbe: Send + Sync {
     fn free_percent(&self) -> u8;
@@ -16,6 +17,13 @@ pub trait Notifier: Send + Sync {
 
 pub trait Clock: Send + Sync {
     fn now(&self) -> i64;
+    fn local_offset(&self) -> i64 {
+        0
+    }
+}
+
+pub trait WakeProbe: Send + Sync {
+    fn is_fully_awake(&self) -> bool;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,14 +89,73 @@ impl Clock for SystemClock {
             .map(|duration| duration.as_secs() as i64)
             .unwrap_or(0)
     }
+
+    fn local_offset(&self) -> i64 {
+        local_offset_at(self.now())
+    }
+}
+
+fn local_offset_at(moment: i64) -> i64 {
+    let seconds = moment as libc::time_t;
+    let mut parts = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    if unsafe { libc::localtime_r(&seconds, parts.as_mut_ptr()) }.is_null() {
+        return 0;
+    }
+    unsafe { parts.assume_init() }.tm_gmtoff
+}
+
+pub struct AlwaysAwake;
+
+impl WakeProbe for AlwaysAwake {
+    fn is_fully_awake(&self) -> bool {
+        true
+    }
+}
+
+pub struct MacWake;
+
+#[cfg(target_os = "macos")]
+const CAN_RUN_AND_SHOW: u32 = 0b11;
+
+#[cfg(target_os = "macos")]
+fn system_capabilities() -> Option<u32> {
+    let library = c"/System/Library/Frameworks/IOKit.framework/IOKit";
+    let name = c"IOPMConnectionGetSystemCapabilities";
+    let found = unsafe {
+        let library = libc::dlopen(library.as_ptr(), libc::RTLD_LAZY);
+        if library.is_null() {
+            return None;
+        }
+        libc::dlsym(library, name.as_ptr())
+    };
+    if found.is_null() {
+        return None;
+    }
+    let ask = unsafe { std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> u32>(found) };
+    Some(ask())
+}
+
+impl WakeProbe for MacWake {
+    #[cfg(target_os = "macos")]
+    fn is_fully_awake(&self) -> bool {
+        system_capabilities().is_some_and(|found| found & CAN_RUN_AND_SHOW == CAN_RUN_AND_SHOW)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn is_fully_awake(&self) -> bool {
+        true
+    }
 }
 
 pub struct MacMemory;
 
 impl MemoryProbe for MacMemory {
     fn free_percent(&self) -> u8 {
-        let total_bytes = command_text("/usr/sbin/sysctl", &["-n", "hw.memsize"])
-            .and_then(|text| text.trim().parse::<u64>().ok());
+        static TOTAL_BYTES: OnceLock<Option<u64>> = OnceLock::new();
+        let total_bytes = *TOTAL_BYTES.get_or_init(|| {
+            command_text("/usr/sbin/sysctl", &["-n", "hw.memsize"])
+                .and_then(|text| text.trim().parse::<u64>().ok())
+        });
         let vm_stat = command_text("/usr/bin/vm_stat", &[]);
         match (vm_stat, total_bytes) {
             (Some(vm_stat), Some(total_bytes)) => {

@@ -1,20 +1,33 @@
 use std::path::{Path, PathBuf};
 
+use std::sync::atomic::Ordering;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::App;
+use crate::checks::{self, HookCall};
+use crate::dispatch::is_resting;
 use crate::herdr::{AgentInfo, AgentState, Herdr, PromptOutcome, StartOutcome};
+use crate::results::Question;
+use crate::settings;
 use crate::store::{self, SESSION_PHASES, SessionRow};
 
 const START_SETTLE_SECS: i64 = 60;
 const IDLE_FINAL_SQL: &str = "SELECT s.id, COALESCE(s.state, '') = 'working', s.pane_id FROM sessions s WHERE s.phase = 'final' AND s.first_mate = 0 AND s.stopped = 0 AND s.closed = 0 AND MAX(COALESCE(s.active_at, 0), COALESCE(s.started_at, 0), COALESCE((SELECT MAX(at) FROM events WHERE session_id = s.id), 0), COALESCE((SELECT MAX(touched_at) FROM pages WHERE session_id = s.id), 0)) <= ?1 AND NOT EXISTS (SELECT 1 FROM sessions w WHERE w.parent_id = s.id AND w.phase NOT IN ('final', 'done')) ORDER BY s.id";
 
-struct QueueLoad {
+#[derive(Clone, Copy, PartialEq)]
+enum ClaudeInPane {
+    Expected,
+    WokeUp,
+    Another,
+}
+
+pub(crate) struct QueueLoad {
     running: usize,
     starting: i64,
-    needs_percent: i64,
+    pub(crate) needs_percent: i64,
 }
 
 fn accept_trust_dialog(herdr: &dyn Herdr, name: &str, pane: &str) -> anyhow::Result<()> {
@@ -49,8 +62,12 @@ fn is_outside_git(folder: &Path) -> bool {
     folder.is_dir() && !folder.ancestors().any(|step| step.join(".git").exists())
 }
 const START_TRIES: u32 = 10;
+const LATE_EVENT_SECS: i64 = 10;
+const PANE_IS_BUSY: &str = "agent_pane_busy";
 const ENTER_TRIES: u32 = 2;
 const GONE_AFTER_SECS: i64 = 60;
+const BOX_SETTLE_SECS: i64 = 5;
+const ANSWER_SETTLE_SECS: i64 = 4;
 
 const TRUST_DIALOG_TEXT: &str = "trust this folder";
 const PAGE_SAVE_TRIES: i64 = 3;
@@ -61,8 +78,25 @@ pub enum Fail {
     NotFound,
     Bad(String),
     Forbidden(String),
+    Conflict(Value),
     Closed,
     Internal(anyhow::Error),
+}
+
+impl Fail {
+    pub(crate) fn is_busy_pane(&self) -> bool {
+        matches!(self, Fail::Internal(error) if error.to_string().contains(PANE_IS_BUSY))
+    }
+
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Fail::NotFound => "session not found".to_string(),
+            Fail::Bad(text) | Fail::Forbidden(text) => text.clone(),
+            Fail::Conflict(answer) => answer["error"].as_str().unwrap_or_default().to_string(),
+            Fail::Closed => "session is closed".to_string(),
+            Fail::Internal(error) => format!("{error:#}"),
+        }
+    }
 }
 
 impl From<anyhow::Error> for Fail {
@@ -90,6 +124,8 @@ pub struct NewSession {
     pub orchestrator: bool,
     #[serde(default)]
     pub pane: Option<String>,
+    #[serde(default)]
+    pub by_hand: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +152,7 @@ pub struct NewJob {
 struct Lineage {
     parent_id: Option<i64>,
     orchestrator: bool,
+    by_hand: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -126,20 +163,24 @@ pub enum SessionList {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Wait {
+pub(crate) enum Wait {
     Ask,
     Notify,
     Herdr,
     Page,
+    Permission,
+    Reply,
 }
 
 impl Wait {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Wait::Ask => "ask",
             Wait::Notify => "notify",
             Wait::Herdr => "herdr",
             Wait::Page => "page",
+            Wait::Permission => "permission",
+            Wait::Reply => "reply",
         }
     }
 }
@@ -184,6 +225,9 @@ impl App {
 
     pub(crate) fn changed(&self, what: &str) {
         let _ = self.inner.changed.send(what.to_string());
+        if what == "sessions" && self.inner.is_audit_open.load(Ordering::Relaxed) {
+            let _ = self.inner.changed.send("audit".to_string());
+        }
     }
 
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<String> {
@@ -198,7 +242,7 @@ impl App {
         self.inner.kick.notified().await;
     }
 
-    fn group_for_repo(connection: &Connection, repo: &str) -> Outcome<i64> {
+    pub(crate) fn group_for_repo(connection: &Connection, repo: &str) -> Outcome<i64> {
         let existing: Option<i64> = connection
             .query_row(
                 "SELECT group_id FROM folders WHERE path = ?1",
@@ -249,10 +293,12 @@ impl App {
             Some(row) => Lineage {
                 parent_id: Some(row.parent_id.unwrap_or(row.id)),
                 orchestrator: false,
+                by_hand: false,
             },
             None => Lineage {
                 parent_id: None,
                 orchestrator,
+                by_hand: false,
             },
         })
     }
@@ -282,11 +328,20 @@ impl App {
         normalize_repo(&self.expand_home(repo))
     }
 
-    fn check_repo_folder(&self, repo: &str) -> Outcome<()> {
+    pub(crate) fn check_repo_folder(&self, repo: &str) -> Outcome<()> {
         if self.inner.config.check_repo_folders && !Path::new(repo).is_dir() {
             return Err(Fail::Bad(format!("folder does not exist: {repo}")));
         }
         Ok(())
+    }
+
+    pub(crate) fn next_session_id(&self, connection: &Connection) -> Outcome<i64> {
+        let newest: i64 =
+            connection.query_row("SELECT COALESCE(MAX(id), 0) FROM sessions", [], |row| {
+                row.get(0)
+            })?;
+        let removed = self.inner.newest_removed_run.load(Ordering::Relaxed);
+        Ok(newest.max(removed) + 1)
     }
 
     fn insert_session(
@@ -306,9 +361,10 @@ impl App {
             return Err(Fail::Bad("repo must be an absolute path".into()));
         }
         let group_id = Self::group_for_repo(connection, &repo)?;
+        let id = self.next_session_id(connection)?;
         connection.execute(
-            "INSERT INTO sessions (title, repo, group_id, job_id, prompt, scope, goal, done_check, created_at, parent_id, orchestrator)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO sessions (title, repo, group_id, job_id, prompt, scope, goal, done_check, created_at, parent_id, orchestrator, id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 title.trim(),
                 repo,
@@ -320,11 +376,12 @@ impl App {
                 job.map(|(_, p)| p.done_check.as_str()),
                 self.now(),
                 lineage.parent_id,
-                lineage.orchestrator
+                lineage.orchestrator,
+                id
             ],
         )?;
-        let id = connection.last_insert_rowid();
-        store::add_event(connection, id, "created", "", self.now())?;
+        let made = if lineage.by_hand { store::BY_HAND } else { "" };
+        store::add_event(connection, id, "created", made, self.now())?;
         Ok(id)
     }
 
@@ -342,7 +399,10 @@ impl App {
         };
         let value = self.with_db(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            let lineage = Self::lineage(&transaction, new.pane.as_deref(), new.orchestrator)?;
+            let lineage = Lineage {
+                by_hand: new.by_hand,
+                ..Self::lineage(&transaction, new.pane.as_deref(), new.orchestrator)?
+            };
             if scratch && !lineage.orchestrator {
                 return Err(Fail::Bad("repo is empty".into()));
             }
@@ -525,6 +585,9 @@ impl App {
         if row.closed {
             return Ok(json!({"text": row.last_screen.unwrap_or_default()}));
         }
+        if row.asleep_at.is_some() {
+            return Ok(json!({"text": row.last_screen.unwrap_or_default()}));
+        }
         let herdr = self.herdr_for(row.first_mate);
         let name = row.agent_name.ok_or(Fail::NotFound)?;
         let lines = lines.clamp(1, 2000);
@@ -632,7 +695,13 @@ impl App {
 
     pub fn status(&self) -> Outcome<Value> {
         let free = self.inner.deps.memory.free_percent();
+        let ram_apps = if free < self.inner.config.min_free_percent {
+            self.low_ram_apps()
+        } else {
+            Vec::new()
+        };
         self.with_db(|connection| {
+            let own_needs = self.own_sessions_that_need_him(connection)? as i64;
             let count = |clause: &str| -> rusqlite::Result<i64> {
                 connection.query_row(
                     &format!("SELECT COUNT(*) FROM sessions WHERE {clause}"),
@@ -649,9 +718,16 @@ impl App {
                 |row| row.get(0),
             )?;
             Ok(json!({
-                "running": count(&format!("{} AND first_mate = 0", store::RUNNING_SQL))?,
+                "running": count(&format!("{} AND first_mate = 0 AND asleep_at IS NULL", store::RUNNING_SQL))?,
                 "queued": count(store::QUEUED_SQL)?,
                 "waiting": count(crate::activity::WAITING_SHOWN_SQL)?,
+                "needs_you": own_needs + count(&format!(
+                    "({}) OR ({})",
+                    crate::activity::WAITING_SHOWN_SQL,
+                    crate::dispatch::RUN_TROUBLE_SQL
+                ))?,
+                "room_for_runs": self.room_for_runs(free),
+                "ram_apps": ram_apps,
                 "ram_free_percent": free,
                 "max_running": (self.inner.config.max_running != usize::MAX).then_some(self.inner.config.max_running),
                 "min_free_percent": self.inner.config.min_free_percent,
@@ -707,10 +783,12 @@ impl App {
         let value = self.with_db(|connection| {
             let row = Self::pane_session(connection, pane)?;
             let quiet_parent = store::parent_of_busy_worker(connection, row.id)?;
-            connection.execute(
-                "UPDATE sessions SET phase = ?1, reopened = 0 WHERE id = ?2",
-                params![phase, row.id],
-            )?;
+            if !row.dispatch {
+                connection.execute(
+                    "UPDATE sessions SET phase = ?1, reopened = 0 WHERE id = ?2",
+                    params![phase, row.id],
+                )?;
+            }
             self.tell_if_quiet_ended(connection, quiet_parent)?;
             if let Some(page) = page {
                 self.touch_page(connection, row.id, page, phase == "final")?;
@@ -737,7 +815,7 @@ impl App {
             let transaction = connection.unchecked_transaction()?;
             let quiet_parent = store::parent_of_busy_worker(&transaction, row.id)?;
             transaction.execute(
-                "UPDATE sessions SET phase = 'done', ended_at = ?1, waiting_source = NULL, stopped = 0, paused_at = NULL, pause_note = NULL, reopened = 0, ram_mb = NULL, background = NULL, closed = ?2, last_screen = ?3, error = ?4 WHERE id = ?5",
+                "UPDATE sessions SET phase = 'done', ended_at = ?1, waiting_source = NULL, stopped = 0, held = 0, paused_at = NULL, pause_note = NULL, reopened = 0, ram_mb = NULL, background = NULL, question = NULL, busy_since = NULL, asleep_at = NULL, closed = ?2, last_screen = ?3, error = ?4 WHERE id = ?5",
                 params![self.now(), closed, last_screen, error, row.id],
             )?;
             store::add_event(&transaction, row.id, "phase", "done", self.now())?;
@@ -754,16 +832,26 @@ impl App {
         Ok(value)
     }
 
-    fn set_waiting(
+    pub(crate) fn set_waiting(
         &self,
         connection: &Connection,
         row: &SessionRow,
         wait: Option<Wait>,
     ) -> Outcome<()> {
+        self.set_waiting_for(connection, row, wait, None)
+    }
+
+    pub(crate) fn set_waiting_for(
+        &self,
+        connection: &Connection,
+        row: &SessionRow,
+        wait: Option<Wait>,
+        question: Option<&Question>,
+    ) -> Outcome<()> {
         let was_shown = store::waiting_is_shown(connection, row.id)?;
         connection.execute(
-            "UPDATE sessions SET waiting_source = ?1 WHERE id = ?2",
-            params![wait.map(Wait::name), row.id],
+            "UPDATE sessions SET waiting_source = ?1, question = ?2 WHERE id = ?3",
+            params![wait.map(Wait::name), question.map(Question::json), row.id],
         )?;
         let newly_shown = !was_shown && store::waiting_is_shown(connection, row.id)?;
         match wait {
@@ -825,51 +913,143 @@ impl App {
         Ok(value)
     }
 
-    pub fn hook(&self, pane: &str, event: &Value) -> Outcome<()> {
-        let name = event["hook_event_name"].as_str().unwrap_or("");
+    fn free_ram_for(&self, event: &Value) -> Option<u8> {
         let tool = event["tool_name"].as_str().unwrap_or("");
+        let is_heavy = event["hook_event_name"] == "PreToolUse"
+            && checks::needs_much_ram(tool, &event["tool_input"]);
+        is_heavy.then(|| self.inner.deps.memory.free_percent())
+    }
+
+    fn save_claude_id(
+        &self,
+        connection: &Connection,
+        row: &SessionRow,
+        claude_id: &str,
+    ) -> Outcome<bool> {
+        let newest = store::claude_ids(connection, row.id)?.pop();
+        if claude_id.is_empty() || newest.as_deref() == Some(claude_id) {
+            return Ok(false);
+        }
+        let transaction = connection.unchecked_transaction()?;
+        store::note_newest_claude(&transaction, row.id, claude_id, self.now())?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    fn is_late_event(&self, row: &SessionRow, call: &HookCall) -> bool {
+        let shows_work = matches!(
+            call.name(),
+            "SessionStart" | "UserPromptSubmit" | "PreToolUse"
+        );
+        !shows_work
+            && row
+                .asleep_at
+                .is_some_and(|asleep_at| self.now() - asleep_at < LATE_EVENT_SECS)
+    }
+
+    fn note_claude_in_resting_run(
+        &self,
+        connection: &Connection,
+        row: &SessionRow,
+        call: &HookCall,
+    ) -> Outcome<ClaudeInPane> {
+        let known = store::claude_ids(connection, row.id)?;
+        if known.iter().any(|known| known == call.claude_id()) {
+            connection.execute(
+                "UPDATE sessions SET asleep_at = NULL, state = 'idle', active_at = ?1 WHERE id = ?2",
+                params![self.now(), row.id],
+            )?;
+            if row.held == 0 {
+                store::add_event(connection, row.id, "restarted", "", self.now())?;
+            }
+            return Ok(ClaudeInPane::WokeUp);
+        }
+        let starts_here = matches!(call.name(), "SessionStart" | "UserPromptSubmit")
+            && !matches!(call.event["source"].as_str(), Some("clear" | "compact"));
+        let can_be_the_run = row.held != 0 || known.is_empty() || call.claude_id().is_empty();
+        if !starts_here || can_be_the_run {
+            return Ok(ClaudeInPane::Expected);
+        }
+        connection.execute(
+            "UPDATE sessions SET pane_id = NULL, workspace_id = NULL, agent_name = NULL WHERE id = ?1",
+            params![row.id],
+        )?;
+        Ok(ClaudeInPane::Another)
+    }
+
+    fn ticket_event(
+        &self,
+        connection: &Connection,
+        row: &SessionRow,
+        call: &HookCall,
+    ) -> Outcome<bool> {
+        let (name, tool) = (call.name(), call.tool());
+        let current = row.waiting_source.as_deref();
+        let wait = match name {
+            "PreToolUse" if tool == "AskUserQuestion" => Some(Wait::Ask),
+            "PreToolUse" | "PostToolUse" => {
+                let clears = match current {
+                    Some("notify") => true,
+                    Some("ask") => name == "PostToolUse" && tool == "AskUserQuestion",
+                    _ => false,
+                };
+                if !clears {
+                    return Ok(false);
+                }
+                None
+            }
+            "Notification" if current.is_none() => Some(Wait::Notify),
+            "UserPromptSubmit" if current.is_some() => None,
+            _ => return Ok(false),
+        };
+        self.set_waiting(connection, row, wait)?;
+        Ok(true)
+    }
+
+    pub fn hook(&self, pane: &str, event: &Value, root: Option<&str>) -> Outcome<Value> {
+        let call = HookCall {
+            pane,
+            event,
+            root,
+            free: self.free_ram_for(event),
+        };
+        let mut reply = json!({"ok": true});
         let mut activity_saved = false;
+        let mut own_changed = false;
         let handled = self.with_db(|connection| {
-            let Some(row) = store::session_by_pane(connection, pane)? else {
+            self.note_file_change(connection, &call)?;
+            let mut found = store::session_by_pane(connection, pane)?;
+            let mut seen = ClaudeInPane::Expected;
+            if let Some(row) = found.as_ref().filter(|row| row.dispatch && is_resting(row)) {
+                if self.is_late_event(row, &call) {
+                    return Ok(false);
+                }
+                seen = self.note_claude_in_resting_run(connection, row, &call)?;
+                found = store::session_by_pane(connection, pane)?;
+            }
+            let Some(row) = found else {
                 self.note_opened_pane(connection, pane, event)?;
-                return Ok(false);
+                own_changed = self.note_own_event(connection, &call)?;
+                return Ok(seen != ClaudeInPane::Expected);
             };
-            if name == "PreToolUse" && !tool.is_empty() {
-                let text = crate::activity::tool_activity(tool, &event["tool_input"]);
+            if call.name() == "SessionStart" {
+                let is_new = self.save_claude_id(connection, &row, call.claude_id())?;
+                return Ok(is_new || seen != ClaudeInPane::Expected);
+            }
+            if call.name() == "PreToolUse" && !call.tool().is_empty() {
+                let text = crate::activity::tool_activity(call.tool(), &event["tool_input"]);
                 connection.execute(
                     "UPDATE sessions SET activity = ?1, activity_at = ?2 WHERE id = ?3",
                     params![text, self.now(), row.id],
                 )?;
                 activity_saved = true;
             }
-            let current = row.waiting_source.as_deref();
-            let wait = match name {
-                "SessionStart" => {
-                    let Some(claude_id) = event["session_id"].as_str().filter(|text| !text.is_empty()) else { return Ok(false) };
-                    let inserted = connection.execute(
-                        "INSERT OR IGNORE INTO claude_ids (session_id, claude_id, at) VALUES (?1, ?2, ?3)",
-                        params![row.id, claude_id, self.now()],
-                    )?;
-                    return Ok(inserted > 0);
-                }
-                "PreToolUse" if tool == "AskUserQuestion" => Some(Wait::Ask),
-                "PreToolUse" | "PostToolUse" => {
-                    let clears = match current {
-                        Some("notify") => true,
-                        Some("ask") => name == "PostToolUse" && tool == "AskUserQuestion",
-                        _ => false,
-                    };
-                    if !clears {
-                        return Ok(false);
-                    }
-                    None
-                }
-                "Notification" if current.is_none() => Some(Wait::Notify),
-                "UserPromptSubmit" if current.is_some() => None,
-                _ => return Ok(false),
-            };
-            self.set_waiting(connection, &row, wait)?;
-            Ok(true)
+            if row.dispatch {
+                let is_handled = self.run_event(connection, &row, &call, &mut reply)?;
+                Ok(is_handled || seen != ClaudeInPane::Expected)
+            } else {
+                self.ticket_event(connection, &row, &call)
+            }
         })?;
         if activity_saved {
             self.note_news_pending();
@@ -877,7 +1057,10 @@ impl App {
         if handled {
             self.changed("sessions");
         }
-        Ok(())
+        if own_changed {
+            self.changed("herdr");
+        }
+        Ok(reply)
     }
 
     pub fn groups(&self) -> Outcome<Value> {
@@ -978,32 +1161,91 @@ impl App {
         )
     }
 
-    fn open_agent(&self, id: i64) -> Outcome<(String, bool)> {
+    pub fn agent_name(&self, id: i64) -> Outcome<String> {
         self.with_db(|connection| {
             let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
             if row.closed {
                 return Err(Fail::Closed);
             }
-            Ok((row.agent_name.ok_or(Fail::NotFound)?, row.first_mate))
+            row.agent_name.ok_or(Fail::NotFound)
         })
     }
 
-    pub fn agent_name(&self, id: i64) -> Outcome<String> {
-        Ok(self.open_agent(id)?.0)
+    pub(crate) async fn start_claude(
+        &self,
+        id: i64,
+        first_mate: bool,
+        pane: &str,
+        resume_id: Option<&str>,
+    ) -> Outcome<StartOutcome> {
+        let args = self.with_db(|connection| {
+            let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
+            let chosen = self.chosen_model(connection)?;
+            Ok(settings::claude_args(
+                &chosen,
+                self.rules_of_run(&row),
+                resume_id,
+            ))
+        })?;
+        let herdr = self.herdr_for(first_mate);
+        let name = format!("tb-{id}");
+        let pane = pane.to_string();
+        let retry_wait = self.inner.config.start_retry_wait;
+        let outcome = {
+            let name = name.clone();
+            tokio::task::spawn_blocking(move || -> anyhow::Result<StartOutcome> {
+                let mut tries = 0;
+                loop {
+                    tries += 1;
+                    match herdr.agent_start(&name, &pane, &args) {
+                        Err(error)
+                            if tries < START_TRIES && error.to_string().contains(PANE_IS_BUSY) =>
+                        {
+                            std::thread::sleep(retry_wait);
+                        }
+                        other => return other,
+                    }
+                }
+            })
+            .await
+            .map_err(|error| Fail::Internal(error.into()))??
+        };
+        self.with_db(|connection| {
+            store::add_event(connection, id, "agent_started", &name, self.now())?;
+            Ok(())
+        })?;
+        Ok(outcome)
     }
 
-    pub fn session_attach_command(&self, id: i64) -> Outcome<Vec<String>> {
-        let (name, first_mate) = self.open_agent(id)?;
-        Ok(self.herdr_for(first_mate).attach_command(&name))
-    }
-
-    pub fn send_message(&self, id: i64, text: &str) -> Outcome<()> {
-        let (name, first_mate) = self.open_agent(id)?;
-        self.herdr_for(first_mate).agent_prompt(&name, text)?;
+    pub(crate) async fn type_first_prompt(
+        &self,
+        id: i64,
+        first_mate: bool,
+        pane: &str,
+        needs_trust: bool,
+        text: Option<String>,
+    ) -> Outcome<()> {
+        let herdr = self.herdr_for(first_mate);
+        let name = format!("tb-{id}");
+        let pane = pane.to_string();
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            if needs_trust {
+                accept_trust_dialog(herdr.as_ref(), &name, &pane)?;
+            }
+            match text {
+                Some(text) => send_first_prompt(herdr.as_ref(), &name, &pane, &text),
+                None => Ok(()),
+            }
+        })
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
         Ok(())
     }
 
     fn first_prompt(connection: &Connection, row: &SessionRow) -> Outcome<String> {
+        if row.dispatch {
+            return Ok(row.prompt.clone());
+        }
         if row.first_mate {
             let mut text = format!(
                 "Use the firstmate skill in read only mode. You are the ONE First mate of this taskboard (session {}), for all repos, and you answer questions about sessions. Read the board with tb list, tb status and tb read <id>. Answer every board message with `tb update` and keep it short: `tb update \"text\"`; you may leave the user a reminder with `tb remind \"text\" [--due YYYY-MM-DD|tomorrow]`. You never file, stop, resume or reorder work: do not run tb job, tb new, tb priority, tb stop or tb resume.",
@@ -1148,7 +1390,6 @@ impl App {
             Ok(())
         })?;
         let pane = worktree.pane_id.clone();
-        let retry_wait = self.inner.config.start_retry_wait;
         let started_before = self.with_db(|connection| {
             let count: i64 = connection.query_row(
                 "SELECT COUNT(*) FROM events WHERE session_id = ?1 AND kind = 'agent_started'
@@ -1160,46 +1401,13 @@ impl App {
         })?;
         let mut needs_trust = false;
         if !started_before {
-            let mut args = vec![
-                "--dangerously-skip-permissions".to_string(),
-                "--model".to_string(),
-                self.inner.config.model.clone(),
-                "--effort".to_string(),
-                self.inner.config.effort.clone(),
-            ];
-            if let Some(claude_id) = &resume_id {
-                args.push("--resume".to_string());
-                args.push(claude_id.clone());
-            }
-            let outcome = {
-                let herdr = herdr.clone();
-                let name = name.clone();
-                let pane = pane.clone();
-                tokio::task::spawn_blocking(move || -> anyhow::Result<StartOutcome> {
-                    let mut tries = 0;
-                    loop {
-                        tries += 1;
-                        match herdr.agent_start(&name, &pane, &args) {
-                            Err(error)
-                                if tries < START_TRIES
-                                    && error.to_string().contains("agent_pane_busy") =>
-                            {
-                                std::thread::sleep(retry_wait);
-                            }
-                            other => return other,
-                        }
-                    }
-                })
-                .await
-                .map_err(|error| Fail::Internal(error.into()))??
-            };
-            self.with_db(|connection| {
-                store::add_event(connection, id, "agent_started", &name, self.now())?;
-                Ok(())
-            })?;
+            let outcome = self
+                .start_claude(id, row.first_mate, &pane, resume_id.as_deref())
+                .await?;
             needs_trust = outcome == StartOutcome::NeedsTrust;
         }
-        let first_text = if resume_id.is_some() {
+        let words_are_out = row.dispatch && row.started_at.is_some();
+        let first_text = if resume_id.is_some() || words_are_out {
             row.pending_message.clone()
         } else {
             Some(match &row.pending_message {
@@ -1207,25 +1415,15 @@ impl App {
                 _ => prompt,
             })
         };
-        let prompted = {
-            let name = name.clone();
-            tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-                if needs_trust {
-                    accept_trust_dialog(herdr.as_ref(), &name, &pane)?;
-                }
-                match first_text {
-                    Some(text) => send_first_prompt(herdr.as_ref(), &name, &pane, &text),
-                    None => Ok(()),
-                }
-            })
-            .await
-            .map_err(|error| Fail::Internal(error.into()))?
-        };
-        prompted?;
+        self.type_first_prompt(id, row.first_mate, &pane, needs_trust, first_text)
+            .await?;
         self.with_db(|connection| {
             if row.started_at.is_some() {
                 let quiet_parent = store::parent_of_busy_worker(connection, id)?;
-                let phase = row.stop_phase.as_deref().unwrap_or("planning");
+                let phase = match row.stop_phase.as_deref() {
+                    _ if row.dispatch => "working",
+                    remembered => remembered.unwrap_or("planning"),
+                };
                 let reopened =
                     phase == "final" && row.pending_message.is_some() && !row.first_mate;
                 connection.execute(
@@ -1236,7 +1434,7 @@ impl App {
                 self.tell_if_quiet_ended(connection, quiet_parent)?;
             } else {
                 connection.execute(
-                    "UPDATE sessions SET phase = 'planning', started_at = ?1, error = NULL, state = 'working', pending_message = NULL WHERE id = ?2",
+                    "UPDATE sessions SET phase = CASE WHEN dispatch THEN 'working' ELSE 'planning' END, started_at = ?1, error = NULL, state = 'working', pending_message = NULL WHERE id = ?2",
                     params![self.now(), id],
                 )?;
                 store::add_event(connection, id, "started", &name, self.now())?;
@@ -1250,10 +1448,55 @@ impl App {
         Ok(())
     }
 
-    fn queue_load(&self, connection: &Connection) -> Outcome<QueueLoad> {
+    pub(crate) fn has_waiting_ticket(&self, connection: &Connection) -> Outcome<bool> {
+        Ok(connection.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM sessions WHERE {} AND error IS NULL)",
+                store::QUEUED_SQL
+            ),
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn has_room_for_waiting_ticket(&self, free: u8) -> Outcome<bool> {
+        self.with_db(|connection| Ok(self.next_in_queue(connection, free)?.is_some()))
+    }
+
+    fn next_in_queue(&self, connection: &Connection, free: u8) -> Outcome<Option<i64>> {
+        if free < self.inner.config.min_free_percent {
+            return Ok(None);
+        }
+        let load = self.queue_load(connection)?;
+        let who = if load.running >= self.inner.config.max_running {
+            "AND first_mate = 1".to_string()
+        } else if i64::from(free) >= load.needs_percent {
+            String::new()
+        } else if load.starting > 0 {
+            "AND first_mate = 1".to_string()
+        } else {
+            format!(
+                "AND (first_mate = 1 OR {} OR {})",
+                store::RESUMED_BY_HAND_SQL,
+                store::MADE_BY_HAND_SQL
+            )
+        };
+        Ok(connection
+            .query_row(
+                &format!(
+                    "SELECT id FROM sessions WHERE {} AND error IS NULL {who} ORDER BY first_mate DESC, priority DESC, id LIMIT 1",
+                    store::QUEUED_SQL
+                ),
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn queue_load(&self, connection: &Connection) -> Outcome<QueueLoad> {
         let running: i64 = connection.query_row(
             &format!(
-                "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0 AND state IS NOT 'gone'",
+                "SELECT COUNT(*) FROM sessions WHERE held != 0 OR ({} AND first_mate = 0 AND state IS NOT 'gone' AND asleep_at IS NULL)",
                 store::RUNNING_SQL
             ),
             [],
@@ -1261,7 +1504,7 @@ impl App {
         )?;
         let starting: i64 = connection.query_row(
             &format!(
-                "SELECT COUNT(*) FROM sessions WHERE {} AND first_mate = 0 AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.id AND e.kind IN ('started', 'restarted') AND e.at > ?1)",
+                "SELECT COUNT(*) FROM sessions WHERE held != 0 OR ({} AND first_mate = 0 AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.id AND e.kind IN ('started', 'restarted') AND e.at > ?1))",
                 store::RUNNING_SQL
             ),
             params![self.now() - START_SETTLE_SECS],
@@ -1282,43 +1525,19 @@ impl App {
         })
     }
 
+    fn room_for_runs(&self, free: u8) -> u64 {
+        let spare_percent = u64::from(free.saturating_sub(self.inner.config.min_free_percent));
+        self.inner.config.total_ram_mb * spare_percent / 100 / store::START_RAM_MB as u64
+    }
+
     pub(crate) async fn run_queue(&self) {
         let _guard = self.inner.tick_lock.lock().await;
         loop {
             let free = self.inner.deps.memory.free_percent();
-            if free < self.inner.config.min_free_percent {
-                break;
-            }
-            let next = self.with_db(|connection| {
-                let load = self.queue_load(connection)?;
-                let only_first_mate = if load.running >= self.inner.config.max_running {
-                    "AND first_mate = 1".to_string()
-                } else if i64::from(free) >= load.needs_percent {
-                    String::new()
-                } else if load.starting > 0 {
-                    "AND first_mate = 1".to_string()
-                } else {
-                    format!("AND (first_mate = 1 OR {})", store::RESUMED_BY_HAND_SQL)
-                };
-                Ok(connection
-                    .query_row(
-                        &format!(
-                            "SELECT id FROM sessions WHERE {} AND error IS NULL {only_first_mate} ORDER BY first_mate DESC, priority DESC, id LIMIT 1",
-                            store::QUEUED_SQL
-                        ),
-                        [],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .optional()?)
-            });
+            let next = self.with_db(|connection| self.next_in_queue(connection, free));
             let Ok(Some(id)) = next else { break };
             if let Err(fail) = self.start_session(id).await {
-                let text = match fail {
-                    Fail::Internal(e) => format!("{e:#}"),
-                    Fail::Bad(text) | Fail::Forbidden(text) => text,
-                    Fail::Closed => "session is closed".to_string(),
-                    Fail::NotFound => "session not found".to_string(),
-                };
+                let text = fail.text();
                 let _ = self.with_db(|connection| {
                     let quiet_parent = store::parent_of_busy_worker(connection, id)?;
                     connection.execute(
@@ -1334,19 +1553,24 @@ impl App {
     }
 
     pub fn retry(&self, id: i64) -> Outcome<Value> {
-        let value = self.with_db(|connection| {
+        let (value, is_launch) = self.with_db(|connection| {
             let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
             if !row.queued() {
                 return Err(Fail::Bad("only a queued session can be retried".into()));
             }
+            let is_launch = row.dispatch && row.started_at.is_none() && row.error.is_some();
             connection.execute(
-                "UPDATE sessions SET error = NULL WHERE id = ?1",
-                params![id],
+                "UPDATE sessions SET error = NULL, held = ?2 WHERE id = ?1",
+                params![id, if is_launch { store::NOT_SENT } else { 0 }],
             )?;
             let row = store::session(connection, id)?.ok_or(Fail::NotFound)?;
-            Ok(store::session_json(connection, &row)?)
+            Ok((store::session_json(connection, &row)?, is_launch))
         })?;
-        self.kick();
+        if is_launch {
+            self.launch(id, std::time::Duration::ZERO);
+        } else {
+            self.kick();
+        }
         Ok(value)
     }
 
@@ -1382,7 +1606,37 @@ impl App {
             params![row.id],
         )?;
         self.tell_if_quiet_ended(connection, quiet_parent)?;
+        if row.dispatch {
+            let has_reply_open = row.waiting_source.as_deref() == Some(Wait::Reply.name());
+            if row.waiting_source.is_some() && !has_reply_open {
+                self.set_waiting(connection, row, None)?;
+            }
+            if row.result.is_none() && !has_reply_open {
+                self.tell_waiting(&row.title);
+            }
+        }
         Ok(true)
+    }
+
+    fn is_box_closed(
+        &self,
+        connection: &Connection,
+        row: &SessionRow,
+        blocked: bool,
+    ) -> Outcome<bool> {
+        let has_box = matches!(
+            row.waiting_source.as_deref(),
+            Some("ask" | "permission" | "notify")
+        );
+        if !row.dispatch || blocked || !has_box {
+            return Ok(false);
+        }
+        let asked_at: Option<i64> = connection.query_row(
+            "SELECT MAX(at) FROM events WHERE session_id = ?1 AND kind = 'waiting'",
+            params![row.id],
+            |found| found.get(0),
+        )?;
+        Ok(asked_at.is_none_or(|at| self.now() - at >= BOX_SETTLE_SECS))
     }
 
     pub(crate) async fn poll_herdr(&self) {
@@ -1402,11 +1656,12 @@ impl App {
                 _ => Vec::new(),
             }
         };
+        let mut without_name = Vec::new();
         let any_change = self.with_db(|connection| {
             let mut any_change = false;
             let rows = store::sessions_where(
                 connection,
-                &format!("WHERE {} AND closed = 0", store::RUNNING_SQL),
+                &format!("WHERE {} AND closed = 0 AND held = 0", store::RUNNING_SQL),
                 &[],
             )?;
             for row in rows {
@@ -1416,11 +1671,19 @@ impl App {
                 } else {
                     &task_agents
                 };
-                let Some(agent) = agents.iter().find(|candidate| &candidate.pane_id == pane) else {
+                let agent = agents.iter().find(|candidate| &candidate.pane_id == pane);
+                if row.asleep_at.is_some() {
+                    continue;
+                }
+                let Some(agent) = agent else {
                     any_change |= self.mark_gone_worker(connection, &row)?;
                     any_change |= self.end_second_run(connection, &row, None)?;
                     continue;
                 };
+                let name = format!("tb-{}", row.id);
+                if row.dispatch && agent.name != name {
+                    without_name.push((pane.clone(), name));
+                }
                 let state = match agent.state {
                     AgentState::Idle => "idle",
                     AgentState::Working => "working",
@@ -1428,9 +1691,15 @@ impl App {
                     AgentState::Done => "idle",
                     AgentState::Unknown => "unknown",
                 };
-                if row.state.as_deref() != Some(state) {
+                let is_before_first_step = row.dispatch
+                    && state == "idle"
+                    && row.state.as_deref() == Some("working")
+                    && row
+                        .active_at
+                        .is_some_and(|at| self.now() - at < ANSWER_SETTLE_SECS);
+                if row.state.as_deref() != Some(state) && !is_before_first_step {
                     connection.execute(
-                        "UPDATE sessions SET state = ?1, active_at = ?3 WHERE id = ?2",
+                        "UPDATE sessions SET state = ?1, active_at = ?3, error = CASE WHEN dispatch AND ?1 = 'working' THEN NULL ELSE error END WHERE id = ?2",
                         params![state, row.id, self.now()],
                     )?;
                     any_change = true;
@@ -1450,6 +1719,10 @@ impl App {
                         self.set_waiting(connection, &row, None)?;
                         any_change = true;
                     }
+                    _ if self.is_box_closed(connection, &row, blocked)? => {
+                        self.set_waiting(connection, &row, None)?;
+                        any_change = true;
+                    }
                     _ => {}
                 }
             }
@@ -1458,6 +1731,18 @@ impl App {
         if matches!(any_change, Ok(true)) {
             self.changed("sessions");
         }
+        if without_name.is_empty() {
+            return;
+        }
+        let herdr = self.inner.deps.herdr.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for (pane, name) in without_name {
+                if let Err(error) = herdr.agent_rename(&pane, &name) {
+                    eprintln!("tb: naming the window of {name} failed: {error:#}");
+                }
+            }
+        })
+        .await;
     }
 
     fn idle_final_sessions(&self, cutoff: i64) -> Outcome<Vec<(i64, bool, Option<String>)>> {

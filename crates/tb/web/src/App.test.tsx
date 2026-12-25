@@ -140,12 +140,11 @@ describe("board", () => {
     await waitFor(() => expect(document.title).toBe("Taskboard"));
   });
 
-  it("U5 R7: a waiting card and its group are marked waiting", async () => {
+  it("U5 R7: a waiting card is marked waiting, and Home counts it", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("card-1")).toHaveAttribute("data-waiting", "true"));
     expect(screen.getByTestId("card-3")).toHaveAttribute("data-waiting", "false");
-    expect(screen.getByTestId("group-1")).toHaveAttribute("data-waiting", "true");
-    expect(screen.getByTestId("group-2")).toHaveAttribute("data-waiting", "false");
+    expect(screen.getByTestId("tab-home")).toHaveTextContent("Home1");
   });
 });
 
@@ -180,17 +179,12 @@ describe("detail", () => {
 });
 
 describe("groups and history", () => {
-  it("U4 R11: the group rail filters the board and All shows every group", async () => {
-    const user = userEvent.setup();
+  it("U4 R11: the board shows every group at once and has no group filter", async () => {
     render(<App />);
-    await screen.findByTestId("card-1");
-    expect(screen.getByTestId("group-1")).toHaveTextContent("shop");
-    await user.click(screen.getByTestId("group-2"));
-    await waitFor(() => expect(screen.queryByTestId("card-1")).not.toBeInTheDocument());
+    expect(await screen.findByTestId("card-1")).toBeInTheDocument();
     expect(screen.getByTestId("card-3")).toBeInTheDocument();
-    await user.click(screen.getByTestId("group-all"));
-    await waitFor(() => expect(screen.getByTestId("card-1")).toBeInTheDocument());
-    expect(screen.getByTestId("card-3")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Group filter" })).toBeNull();
+    for (const id of ["group-all", "group-1", "group-2"]) expect(screen.queryByTestId(id)).toBeNull();
   });
 
   it("U7 R8: history lists done sessions with their resume text", async () => {

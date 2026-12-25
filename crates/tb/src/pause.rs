@@ -285,7 +285,7 @@ impl App {
             }
             let transaction = connection.unchecked_transaction()?;
             transaction.execute(
-                "UPDATE sessions SET phase = 'backlog', stopped = 0, stop_phase = 'final', ended_at = NULL, error = NULL, pending_message = NULL, eta_at = NULL, state = NULL WHERE id = ?1",
+                "UPDATE sessions SET phase = 'backlog', stopped = 0, stop_phase = 'final', ended_at = NULL, error = NULL, pending_message = NULL, eta_at = NULL, state = NULL, question = NULL, folded_into = NULL WHERE id = ?1",
                 params![id],
             )?;
             store::add_event(&transaction, id, "reopened", store::BY_HAND, self.now())?;

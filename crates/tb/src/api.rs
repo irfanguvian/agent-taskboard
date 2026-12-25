@@ -13,19 +13,27 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::App;
+use crate::buttons::ButtonBody;
 use crate::core::{Fail, NewJob, NewSession, SessionList};
 use crate::notes::NextItem;
+use crate::settings::ChosenModel;
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
-        let (status, message) = match self {
-            Fail::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()),
-            Fail::Bad(text) => (StatusCode::BAD_REQUEST, text),
-            Fail::Forbidden(text) => (StatusCode::FORBIDDEN, text),
-            Fail::Closed => (StatusCode::GONE, "session is closed".to_string()),
-            Fail::Internal(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")),
+        let status = match self {
+            Fail::NotFound => StatusCode::NOT_FOUND,
+            Fail::Bad(_) => StatusCode::BAD_REQUEST,
+            Fail::Forbidden(_) => StatusCode::FORBIDDEN,
+            Fail::Conflict(_) => StatusCode::CONFLICT,
+            Fail::Closed => StatusCode::GONE,
+            Fail::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (status, Json(json!({"error": message}))).into_response()
+        let answer = match self {
+            Fail::NotFound => json!({"error": "not found"}),
+            Fail::Conflict(answer) => answer,
+            other => json!({"error": other.text()}),
+        };
+        (status, Json(answer)).into_response()
     }
 }
 
@@ -139,6 +147,21 @@ pub fn router(app: App) -> Router {
         .route("/api/sessions/{id}/resume", post(resume))
         .route("/api/sessions/{id}/reopen", post(reopen))
         .route("/api/sessions/{id}/pause", post(pause))
+        .route("/api/sessions/{id}/move", post(move_run))
+        .route("/api/sessions/{id}/take-back", post(take_back))
+        .route("/api/sessions/{id}/focus", post(focus_run))
+        .route("/api/sessions/{id}/report", get(report))
+        .route("/api/audit", get(audit).post(start_audit))
+        .route("/api/audit/{id}/approve", post(approve_audit))
+        .route("/api/projects", get(projects))
+        .route("/api/guess", post(guess))
+        .route("/api/go", post(go))
+        .route("/api/buttons", get(buttons).post(create_button))
+        .route(
+            "/api/buttons/{id}",
+            patch(change_button).delete(delete_button),
+        )
+        .route("/api/buttons/{id}/press", post(press_button))
         .route("/api/pause", post(pause_pane))
         .route("/api/sessions/{id}/stop-workers", post(stop_workers))
         .route("/api/sessions/{id}/resume-workers", post(resume_workers))
@@ -161,11 +184,15 @@ pub fn router(app: App) -> Router {
         .route("/api/skills", get(skills))
         .route("/api/folders", get(folders))
         .route("/api/herdr/send", post(send_to_herdr_pane))
+        .route("/api/herdr/done", post(own_session_read))
+        .route("/api/herdr/focus", post(focus_pane))
         .route("/api/herdr/terminal", get(herdr_pane_terminal))
         .route("/api/phase", post(phase))
         .route("/api/title", post(title))
         .route("/api/waiting", post(waiting))
         .route("/api/hook", post(hook))
+        .route("/api/code", post(note_code))
+        .route("/api/settings", get(settings).post(choose_model))
         .route("/api/groups", get(groups))
         .route("/api/groups/{id}", patch(rename_group).delete(delete_group))
         .route("/api/groups/{id}/merge", post(merge_groups))
@@ -272,8 +299,174 @@ fn live_wanted(live: Option<&str>) -> bool {
     matches!(live, Some("1" | "true"))
 }
 
+async fn aside(
+    work: impl FnOnce() -> Result<Value, Fail> + Send + 'static,
+) -> Result<Json<Value>, Fail> {
+    let value = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
+    Ok(Json(value))
+}
+
 async fn status(State(app): State<App>) -> Reply {
-    Ok(Json(app.status()?))
+    aside(move || app.status()).await
+}
+
+async fn projects(State(app): State<App>) -> Reply {
+    aside(move || app.projects()).await
+}
+
+async fn report(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    Ok(Json(app.report(id)?))
+}
+
+async fn audit(State(app): State<App>) -> Reply {
+    aside(move || app.audit()).await
+}
+
+#[derive(Deserialize)]
+struct AuditBody {
+    project_id: Option<i64>,
+}
+
+async fn start_audit(State(app): State<App>, Json(body): Json<AuditBody>) -> Reply {
+    aside(move || app.start_audit(body.project_id)).await
+}
+
+async fn approve_audit(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    app.approve_audit(id).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct GuessBody {
+    text: String,
+}
+
+async fn guess(State(app): State<App>, Json(body): Json<GuessBody>) -> Reply {
+    Ok(Json(app.guess(&body.text).await?))
+}
+
+#[derive(Deserialize)]
+struct GoBody {
+    text: String,
+    project_id: i64,
+    #[serde(default)]
+    force: bool,
+}
+
+async fn go(
+    State(app): State<App>,
+    Json(body): Json<GoBody>,
+) -> Result<(StatusCode, Json<Value>), Fail> {
+    let run = app.go(&body.text, body.project_id, body.force).await?;
+    Ok((StatusCode::CREATED, Json(run)))
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    project_id: i64,
+}
+
+async fn move_run(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(body): Json<MoveBody>,
+) -> Result<(StatusCode, Json<Value>), Fail> {
+    let run = app.move_run(id, body.project_id).await?;
+    Ok((StatusCode::CREATED, Json(run)))
+}
+
+#[derive(Deserialize)]
+struct TakeBackBody {
+    keep: bool,
+}
+
+async fn take_back(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(body): Json<TakeBackBody>,
+) -> Reply {
+    Ok(Json(app.take_back(id, body.keep).await?))
+}
+
+async fn focus_run(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    app.focus_run(id).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn own_session_read(State(app): State<App>, Json(body): Json<PaneQuery>) -> Reply {
+    app.mark_own_read(&body.pane)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn settings(State(app): State<App>) -> Reply {
+    Ok(Json(app.settings()?))
+}
+
+async fn choose_model(State(app): State<App>, Json(body): Json<ChosenModel>) -> Reply {
+    Ok(Json(app.choose_model(&body)?))
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    pane: String,
+    changes: bool,
+}
+
+async fn note_code(State(app): State<App>, Json(body): Json<CodeBody>) -> Reply {
+    app.note_code(&body.pane, body.changes)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn focus_pane(State(app): State<App>, Json(body): Json<PaneQuery>) -> Reply {
+    app.focus_pane(&body.pane).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn buttons(State(app): State<App>) -> Reply {
+    Ok(Json(app.buttons()?))
+}
+
+async fn create_button(
+    State(app): State<App>,
+    Json(body): Json<ButtonBody>,
+) -> Result<(StatusCode, Json<Value>), Fail> {
+    Ok((StatusCode::CREATED, Json(app.create_button(&body)?)))
+}
+
+async fn change_button(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Json(body): Json<ButtonBody>,
+) -> Reply {
+    Ok(Json(app.change_button(id, &body)?))
+}
+
+async fn delete_button(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    app.delete_button(id)?;
+    Ok(Json(json!({"deleted": id})))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PressBody {
+    force: bool,
+}
+
+async fn press_button(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    bytes: axum::body::Bytes,
+) -> Result<(StatusCode, Json<Value>), Fail> {
+    let body: PressBody = optional_body(&bytes)?;
+    let answer = app.press_button(id, body.force).await?;
+    let status = if answer["already_running"] == true {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(answer)))
 }
 
 async fn list_sessions(State(app): State<App>, Query(filter): Query<LiveFilter>) -> Reply {
@@ -334,10 +527,16 @@ async fn herdr_pane_terminal(
     Ok(upgrade.on_upgrade(move |socket| crate::terminal::bridge(socket, argv)))
 }
 
+fn is_from_the_board_page(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(header::ORIGIN)
+}
+
 async fn create_session(
     State(app): State<App>,
-    Json(new): Json<NewSession>,
+    headers: axum::http::HeaderMap,
+    Json(mut new): Json<NewSession>,
 ) -> Result<(StatusCode, Json<Value>), Fail> {
+    new.by_hand |= is_from_the_board_page(&headers);
     Ok((StatusCode::CREATED, Json(app.create_session(new)?)))
 }
 
@@ -559,10 +758,7 @@ async fn send(State(app): State<App>, Path(id): Path<i64>, Json(body): Json<Send
     if body.text.trim().is_empty() {
         return Err(Fail::Bad("text is empty".into()));
     }
-    let worker = app.clone();
-    tokio::task::spawn_blocking(move || worker.send_message(id, &body.text))
-        .await
-        .map_err(|error| Fail::Internal(error.into()))??;
+    app.answer(id, &body.text).await?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -610,11 +806,11 @@ async fn waiting(State(app): State<App>, Json(body): Json<WaitingBody>) -> Reply
 struct HookBody {
     pane: String,
     event: Value,
+    root: Option<String>,
 }
 
 async fn hook(State(app): State<App>, Json(body): Json<HookBody>) -> Reply {
-    app.hook(&body.pane, &body.event)?;
-    Ok(Json(json!({"ok": true})))
+    aside(move || app.hook(&body.pane, &body.event, body.root.as_deref())).await
 }
 
 async fn groups(State(app): State<App>) -> Reply {
@@ -716,11 +912,18 @@ async fn terminal(
     Path(id): Path<i64>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, Fail> {
-    let argv = app.session_attach_command(id)?;
+    let lookup = app.clone();
+    let argv = tokio::task::spawn_blocking(move || lookup.session_attach_command(id))
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
     if argv.is_empty() {
         return Err(Fail::NotFound);
     }
-    Ok(upgrade.on_upgrade(move |socket| crate::terminal::bridge(socket, argv)))
+    let open_terminal = app.note_open_terminal(id);
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        crate::terminal::bridge(socket, argv).await;
+        drop(open_terminal);
+    }))
 }
 
 async fn events(State(app): State<App>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {

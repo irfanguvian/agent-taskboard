@@ -72,6 +72,27 @@ fn g4_the_shell_pid_of_a_pane_is_asked_once_and_kept_per_pane() {
     assert_eq!(calls(dir.path(), "pane process-info"), 2);
 }
 
+const FAKE_HERDR_WITH_PROGRAMS: &str = r#"#!/bin/sh
+case "$4" in
+  w1:p1) echo '{"result":{"process_info":{"foreground_processes":[{"name":"tb","argv":["/work/bin/tb","rest","claude-1","opus","high"]}]}}}' ;;
+  w2:p1) echo '{"result":{"process_info":{"foreground_processes":[{"name":"tb","argv":["tb","list"]}]}}}' ;;
+  w3:p1) echo '{"result":{"process_info":{"foreground_processes":[{"name":"vim","argv":["vim","rest"]}]}}}' ;;
+  *) echo '{"error":{"code":"pane_not_found","message":"no such pane"}}' ;;
+esac
+"#;
+
+#[test]
+fn s18_only_the_sleeping_line_of_the_board_is_a_waiting_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let herdr = fake_herdr(dir.path());
+    std::fs::write(dir.path().join("fake-herdr.sh"), FAKE_HERDR_WITH_PROGRAMS).unwrap();
+
+    assert!(herdr.has_waiting_line("w1:p1"));
+    assert!(!herdr.has_waiting_line("w2:p1"));
+    assert!(!herdr.has_waiting_line("w3:p1"));
+    assert!(!herdr.has_waiting_line("w4:p1"));
+}
+
 const FAKE_HERDR_WITH_CREATE: &str = r#"#!/bin/sh
 echo "$1 $2" >> "$(dirname "$0")/calls.log"
 case "$1 $2" in

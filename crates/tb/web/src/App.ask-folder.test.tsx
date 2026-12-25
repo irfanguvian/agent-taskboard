@@ -112,24 +112,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Ask bubble and New folder", () => {
-  it("U24 A5: the Ask bubble shows the First mate chat and sends a question through the First mate message API only", async () => {
+describe("No Ask bubble, and New folder", () => {
+  it("U24 A5: the Ask bubble is gone from every screen, and opening the app sends nothing", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByTestId("card-1");
-    await user.click(screen.getByRole("button", { name: "Ask about sessions" }));
-    const popup = await screen.findByRole("dialog", { name: "Ask" });
-    const messages = within(popup).getAllByTestId("mate-message");
-    expect(messages.map((message) => message.textContent)).toEqual([
-      expect.stringContaining("what is waiting?"),
-      expect.stringContaining("Part 2 is Final"),
-    ]);
-    const box = within(popup).getByLabelText("Question");
-    await user.type(box, "what is running?{Enter}");
-    await waitFor(() => expect(lastBody("/api/firstmate/message")).toEqual({ text: "what is running?" }));
-    await waitFor(() => expect(box).toHaveValue(""));
-    expect(posted("/api/stop-all")).toHaveLength(0);
-    expect(posted("/api/jobs")).toHaveLength(0);
+    for (const id of ["tab-board", "tab-home", "tab-pages", "tab-history"]) {
+      await user.click(screen.getByTestId(id));
+      expect(screen.queryByRole("button", { name: "Ask about sessions" })).toBeNull();
+    }
+    expect(posted("/api/firstmate/message")).toHaveLength(0);
+    expect(posted("/api/go")).toHaveLength(0);
   });
 
   it("U24 A6: New creates an orchestrator with Title and Prompt only", async () => {

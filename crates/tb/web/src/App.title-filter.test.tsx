@@ -95,29 +95,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("group filter", () => {
-  it("U25 filter 1: an orchestrator card shows under its workers' group; filter 2: once only, and All is unchanged", async () => {
+describe("no group filter", () => {
+  it("U25 filter 1 and 2: with no group filter an orchestrator card shows once only, and its worker stays inside it", async () => {
     render(<App />);
     expect(await screen.findByTestId("card-13")).toBeInTheDocument();
-    expect(screen.getByTestId("card-20")).toBeInTheDocument();
-    const filter = screen.getByRole("group", { name: "Group filter" });
-    await userEvent.click(within(filter).getByRole("button", { name: "harbor" }));
     expect(screen.getAllByTestId("card-13")).toHaveLength(1);
-    expect(screen.queryByTestId("card-20")).toBeNull();
-    expect(screen.queryByTestId("card-14")).toBeNull();
-    await userEvent.click(within(filter).getByRole("button", { name: "shop" }));
-    expect(screen.queryByTestId("card-13")).toBeNull();
     expect(screen.getByTestId("card-20")).toBeInTheDocument();
+    expect(screen.queryByTestId("card-14")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Group filter" })).toBeNull();
   });
 
-  it("U25 filter 3: From herdr cards follow the filter by folder, herdr worktrees included", async () => {
+  it("U25 filter 3: every session you opened in herdr shows once on Home, herdr worktrees included, and never on the board", async () => {
     render(<App />);
-    expect(await screen.findByText("Shop pane")).toBeInTheDocument();
-    const filter = screen.getByRole("group", { name: "Group filter" });
-    await userEvent.click(within(filter).getByRole("button", { name: "harbor" }));
-    expect(screen.getByText("Harbor pane")).toBeInTheDocument();
-    expect(screen.getByText("Harbor worktree pane")).toBeInTheDocument();
+    await screen.findByTestId("card-13");
     expect(screen.queryByText("Shop pane")).toBeNull();
-    expect(screen.queryByText("Look-alike pane")).toBeNull();
+    await userEvent.click(screen.getByTestId("tab-home"));
+    const running = await screen.findByRole("region", { name: "Running" });
+    for (const title of ["Harbor pane", "Harbor worktree pane", "Shop pane", "Look-alike pane"]) {
+      expect(await within(running).findAllByText(title)).toHaveLength(1);
+    }
   });
 });

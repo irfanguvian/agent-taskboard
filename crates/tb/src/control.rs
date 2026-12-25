@@ -12,7 +12,7 @@ use crate::pause::Pause;
 use crate::store::{self, QUEUED_SQL, RUNNING_SQL, SESSION_PHASES, SessionRow};
 use crate::system::ProcessRow;
 
-const SCREEN_LINES_AT_CLOSE: u32 = 200;
+pub(crate) const SCREEN_LINES_AT_CLOSE: u32 = 200;
 const RAM_NEWS_QUIET_SECS: i64 = 15;
 
 #[derive(Default)]
@@ -44,7 +44,7 @@ impl Direction {
     }
 }
 
-fn tree_rss_kb(rows: &[ProcessRow], root: u32) -> u64 {
+pub(crate) fn tree_rss_kb(rows: &[ProcessRow], root: u32) -> u64 {
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut rss: HashMap<u32, u64> = HashMap::new();
     for row in rows {
@@ -165,7 +165,7 @@ impl App {
             let transaction = connection.unchecked_transaction()?;
             let quiet_parent = store::parent_of_busy_worker(&transaction, id)?;
             transaction.execute(
-                "UPDATE sessions SET phase = 'backlog', stopped = 1, stop_phase = COALESCE(?1, stop_phase), waiting_source = NULL, ram_mb = NULL, background = NULL, eta_at = NULL, closed = ?2, last_screen = ?3, error = ?4, paused_at = ?6, pause_note = ?7, reopened = 0 WHERE id = ?5",
+                "UPDATE sessions SET phase = 'backlog', stopped = 1, stop_phase = COALESCE(?1, stop_phase), waiting_source = NULL, ram_mb = NULL, background = NULL, eta_at = NULL, closed = ?2, last_screen = ?3, error = ?4, paused_at = ?6, pause_note = ?7, reopened = 0, held = 0, question = NULL, busy_since = NULL, asleep_at = NULL WHERE id = ?5",
                 params![remembered, closed, last_screen, error, id, paused_at, note],
             )?;
             store::add_event(&transaction, id, kind, detail, self.now())?;
@@ -371,7 +371,7 @@ impl App {
         let targets = self.with_db(|connection| {
             Ok(store::sessions_where(
                 connection,
-                &format!("WHERE {RUNNING_SQL} AND closed = 0 AND pane_id IS NOT NULL"),
+                &format!("WHERE {RUNNING_SQL} AND closed = 0 AND asleep_at IS NULL AND pane_id IS NOT NULL"),
                 &[],
             )?
             .into_iter()
@@ -417,7 +417,7 @@ impl App {
                 let merged = activity::merge_background(background.as_deref(), &shells, now);
                 if merged != background {
                     transaction.execute(
-                        &format!("UPDATE sessions SET background = ?1 WHERE id = ?2 AND stopped = 0 AND closed = 0 AND {}", store::RUNNING_SQL),
+                        &format!("UPDATE sessions SET background = ?1 WHERE id = ?2 AND stopped = 0 AND closed = 0 AND asleep_at IS NULL AND {}", store::RUNNING_SQL),
                         params![merged, id],
                     )?;
                     shells_changed = true;
@@ -426,7 +426,7 @@ impl App {
                     }
                 }
                 transaction.execute(
-                    &format!("UPDATE sessions SET ram_mb = ?1, ram_peak_mb = CASE WHEN ?1 IS NULL THEN ram_peak_mb ELSE MAX(COALESCE(ram_peak_mb, 0), ?1) END WHERE id = ?2 AND stopped = 0 AND closed = 0 AND {}", store::RUNNING_SQL),
+                    &format!("UPDATE sessions SET ram_mb = ?1, ram_peak_mb = CASE WHEN ?1 IS NULL THEN ram_peak_mb ELSE MAX(COALESCE(ram_peak_mb, 0), ?1) END WHERE id = ?2 AND stopped = 0 AND closed = 0 AND asleep_at IS NULL AND {}", store::RUNNING_SQL),
                     params![megabytes, id],
                 )?;
                 any_change |= megabytes != before;

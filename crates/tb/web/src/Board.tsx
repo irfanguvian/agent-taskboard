@@ -60,7 +60,8 @@ export function getActivityLine(session: Session, nowSeconds: number = Date.now(
 export function getQueueReason(session: Session, status: Status | null | undefined): string | null {
   if (!session.queued || session.stopped || session.error || status?.queue_needs_percent === undefined) return null;
   const free = status.ram_free_percent;
-  const needs = session.resumed_by_hand ? status.min_free_percent : status.queue_needs_percent;
+  const isByHand = session.resumed_by_hand || session.made_by_hand;
+  const needs = isByHand ? status.min_free_percent : status.queue_needs_percent;
   if (free < needs) return `waits for RAM: needs ${needs}%, free ${free}%`;
   return free < status.queue_needs_percent ? "starts soon, one per minute" : null;
 }

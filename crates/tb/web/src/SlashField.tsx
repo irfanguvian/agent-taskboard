@@ -1,4 +1,4 @@
-import { ChangeEvent, KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { ChangeEvent, KeyboardEvent, RefObject, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { Skill, getJson } from "./api";
 
 interface SlashFieldProps {
@@ -14,6 +14,7 @@ interface SlashFieldProps {
   rows?: number;
   autoFocus?: boolean;
   enterKeyHint?: "send";
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 interface SlashToken {
@@ -54,9 +55,11 @@ export default function SlashField({
   rows,
   autoFocus,
   enterKeyHint,
+  inputRef,
 }: SlashFieldProps) {
   const listId = useId();
   const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  useImperativeHandle<HTMLTextAreaElement | null, HTMLTextAreaElement | null>(inputRef, () => fieldRef.current);
   const [caret, setCaret] = useState(value.length);
   const [closedAt, setClosedAt] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -111,7 +114,7 @@ export default function SlashField({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
-    if (!isOpen || token === null) return;
+    if (!isOpen || token === null || event.metaKey || event.ctrlKey) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : matches.length - 1;

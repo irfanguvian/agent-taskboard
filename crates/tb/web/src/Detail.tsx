@@ -2,9 +2,9 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import CopyText from "./CopyText";
 import { NeedButton, getNeedText } from "./NeedsYou";
 import Overview from "./Overview";
+import SessionTerminal from "./SessionTerminal";
 import Sheet from "./Sheet";
 import SlashField from "./SlashField";
-import Terminal from "./Terminal";
 import TicketRail from "./TicketRail";
 import { Icon } from "./icons";
 import { getPausedSince, getWatchingText } from "./family";
@@ -289,15 +289,7 @@ export default function Detail({ session, sessionsById, groupName, mateUpdates, 
             </div>
 
             <div className="view-panel view-terminal" role="tabpanel" id="view-terminal" aria-labelledby="view-tab-terminal" hidden={view !== "terminal"}>
-              {session.closed ? (
-                <pre className="last-screen" data-testid="last-screen">
-                  {session.last_screen ?? "No saved screen."}
-                </pre>
-              ) : session.agent_name ? (
-                <Terminal key={session.id} sessionId={session.id} />
-              ) : (
-                <p className="subtle">The live terminal shows here once the session starts.</p>
-              )}
+              <SessionTerminal session={session} />
             </div>
 
             <div className="view-panel" role="tabpanel" id="view-details" aria-labelledby="view-tab-details" hidden={view !== "details"}>

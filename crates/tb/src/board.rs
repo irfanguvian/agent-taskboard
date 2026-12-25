@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use crate::App;
@@ -20,7 +20,32 @@ fn state_name(state: AgentState) -> &'static str {
     }
 }
 
-const MOST_TITLE_LETTERS: usize = 80;
+pub(crate) const MOST_TITLE_LETTERS: usize = 80;
+
+pub(crate) fn is_good_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MOST_TITLE_LETTERS
+        && !name.chars().any(is_hidden_or_breaking)
+}
+
+pub(crate) fn remove_session_rows(connection: &Connection, id: i64) -> Outcome<usize> {
+    for table in SESSION_TABLES {
+        connection.execute(
+            &format!("DELETE FROM {table} WHERE session_id = ?1"),
+            params![id],
+        )?;
+    }
+    let reminders_changed = connection.execute(
+        "UPDATE reminders SET session_id = NULL WHERE session_id = ?1",
+        params![id],
+    )?;
+    connection.execute(
+        "UPDATE sessions SET parent_id = NULL WHERE parent_id = ?1",
+        params![id],
+    )?;
+    connection.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+    Ok(reminders_changed)
+}
 
 pub(crate) fn is_hidden_or_breaking(letter: char) -> bool {
     letter.is_control()
@@ -77,23 +102,28 @@ impl App {
             .into_iter()
             .filter(|pane| !owned.contains(&pane.pane_id))
             .collect();
-        let Ok(mut kept) = self.inner.herdr_panes.lock() else {
-            return;
+        let is_tidied = self.with_db(|connection| self.tidy_own_sessions(connection, &yours));
+        let is_new_list = {
+            let Ok(mut kept) = self.inner.herdr_panes.lock() else {
+                return;
+            };
+            let is_new_list = *kept != yours;
+            if is_new_list {
+                *kept = yours;
+            }
+            is_new_list
         };
-        if *kept != yours {
-            *kept = yours;
-            drop(kept);
+        if is_new_list || matches!(is_tidied, Ok(true)) {
             self.changed("herdr");
         }
     }
 
-    fn listed_pane(&self, pane: &str) -> Outcome<()> {
-        let kept = self
-            .inner
-            .herdr_panes
-            .lock()
-            .map_err(|_| Fail::Internal(anyhow::anyhow!("pane list lock poisoned")))?;
-        if kept.iter().any(|listed| listed.pane_id == pane) {
+    pub(crate) fn listed_pane(&self, pane: &str) -> Outcome<()> {
+        if self
+            .kept_panes()?
+            .iter()
+            .any(|listed| listed.pane_id == pane)
+        {
             Ok(())
         } else {
             Err(Fail::NotFound)
@@ -102,10 +132,7 @@ impl App {
 
     pub async fn set_title(&self, pane: &str, title: &str) -> Outcome<Value> {
         let title = title.trim();
-        if title.is_empty()
-            || title.chars().count() > MOST_TITLE_LETTERS
-            || title.chars().any(is_hidden_or_breaking)
-        {
+        if !is_good_name(title) {
             return Err(Fail::Bad(format!(
                 "title must be 1 to {MOST_TITLE_LETTERS} letters on one line"
             )));
@@ -165,35 +192,27 @@ impl App {
 
     pub fn herdr_panes(&self) -> Outcome<Value> {
         let titles = self.pane_titles()?;
-        let kept = self
-            .inner
-            .herdr_panes
-            .lock()
-            .map_err(|_| Fail::Internal(anyhow::anyhow!("pane list lock poisoned")))?;
-        Ok(json!(
-            kept.iter()
-                .map(|pane| json!({
+        let kept = self.kept_panes()?;
+        let folders: Vec<&str> = kept.iter().map(|pane| pane.cwd.as_str()).collect();
+        let projects = self.projects_of_folders(&folders)?;
+        let mut listed: Vec<Value> = kept
+            .iter()
+            .zip(projects)
+            .map(|(pane, project_id)| {
+                let mut fields = json!({
                     "pane": pane.pane_id,
                     "cwd": pane.cwd,
                     "title": titles.get(&pane.pane_id).unwrap_or(&pane.title),
                     "state": state_name(pane.state),
-                }))
-                .collect::<Vec<_>>()
-        ))
-    }
-
-    pub async fn send_to_herdr_pane(&self, pane: &str, text: &str) -> Outcome<()> {
-        let text = text.trim().to_string();
-        if text.is_empty() {
-            return Err(Fail::Bad("text is empty".into()));
-        }
-        self.listed_pane(pane)?;
-        let herdr = self.inner.deps.herdr.clone();
-        let pane = pane.to_string();
-        tokio::task::spawn_blocking(move || herdr.agent_prompt(&pane, &text))
-            .await
-            .map_err(|error| Fail::Internal(error.into()))??;
-        Ok(())
+                });
+                if let Some(project_id) = project_id {
+                    fields["project_id"] = json!(project_id);
+                }
+                fields
+            })
+            .collect();
+        self.add_own_fields(&kept, &mut listed)?;
+        Ok(json!(listed))
     }
 
     pub fn herdr_pane_attach_command(&self, pane: &str) -> Outcome<Vec<String>> {
@@ -243,21 +262,7 @@ impl App {
             };
             let mut reminders_changed = 0;
             for id in &unique {
-                for table in SESSION_TABLES {
-                    transaction.execute(
-                        &format!("DELETE FROM {table} WHERE session_id = ?1"),
-                        params![id],
-                    )?;
-                }
-                reminders_changed += transaction.execute(
-                    "UPDATE reminders SET session_id = NULL WHERE session_id = ?1",
-                    params![id],
-                )?;
-                transaction.execute(
-                    "UPDATE sessions SET parent_id = NULL WHERE parent_id = ?1",
-                    params![id],
-                )?;
-                transaction.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+                reminders_changed += remove_session_rows(&transaction, *id)?;
             }
             transaction.commit()?;
             self.forget_page_copies(&pages, &lavish);

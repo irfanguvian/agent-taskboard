@@ -101,6 +101,7 @@ export interface Session {
   phase: Phase;
   queued: boolean;
   resumed_by_hand?: boolean;
+  made_by_hand?: boolean;
   stopped: boolean;
   closed: boolean;
   paused?: boolean;
@@ -137,6 +138,114 @@ export interface Session {
   created_at: number;
   started_at: number | null;
   ended_at: number | null;
+  dispatch?: boolean;
+  project_id?: number | null;
+  button_id?: number | null;
+  by_itself?: boolean;
+  held?: boolean;
+  run_state?: RunState | null;
+  question?: string | null;
+  quick?: string[];
+  verdict?: SessionVerdict | null;
+  code?: boolean;
+  asleep?: boolean;
+  older?: OlderResult[];
+  audit?: "report" | "approved" | null;
+}
+
+export type RunState = "starting" | "not_started" | "working" | "needs_you" | "ready" | "paused" | "idle";
+
+export interface SessionVerdict {
+  word: string | null;
+  text: string;
+  needs: string | null;
+  at: number;
+}
+
+export interface OlderResult {
+  id: number;
+  at: number;
+  word: string | null;
+  text: string;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  folder: string;
+  last_used_at: number | null;
+  prompts_this_month: number;
+  rules?: string | null;
+}
+
+export type AuditResult =
+  | "not_checked"
+  | "checked"
+  | "in_line"
+  | "checking"
+  | "needs_yes"
+  | "nothing_to_change"
+  | "changing"
+  | "changed"
+  | "failed";
+
+export interface AuditPlace {
+  project_id: number;
+  name: string;
+  is_global: boolean;
+  rules: string;
+  checked_at: number | null;
+  result: AuditResult;
+  session_id: number | null;
+}
+
+export interface Audit {
+  model: string;
+  is_new_model: boolean;
+  places: AuditPlace[];
+}
+
+export interface ProjectGuess {
+  state: "sure" | "unsure";
+  project_id: number | null;
+  three: number[];
+  risky: boolean;
+  votes: number;
+}
+
+export interface RamApp {
+  name: string;
+  mb: number;
+}
+
+export interface LowRam {
+  free: number;
+  apps: RamApp[];
+  asleep: number;
+}
+
+export interface StartedRun {
+  session: Session;
+  others: number[];
+}
+
+export interface RepeatPlan {
+  every_hours: number;
+  from: string;
+  until: string;
+  days: boolean[];
+}
+
+export interface TaskButton extends Partial<RepeatPlan> {
+  id: number;
+  name: string;
+  icon: "case" | "chart" | "gym" | "disk" | "cal" | "checks" | "folder" | "play";
+  kind: "run" | "audit";
+  project_id: number | null;
+  prompt: string;
+  repeats?: boolean;
+  last_run_at: number | null;
+  next_run_at: number | null;
 }
 
 export interface Status {
@@ -149,6 +258,8 @@ export interface Status {
   queue_needs_percent?: number;
   sessions_ram_mb: number;
   ram_estimate_mb: number;
+  room_for_runs?: number;
+  ram_apps?: RamApp[];
 }
 
 export interface Group {
@@ -198,6 +309,21 @@ export interface HerdrPane {
   cwd: string;
   title: string;
   state: "idle" | "working" | "blocked" | "unknown";
+  project_id?: number | null;
+  question?: string | null;
+  quick?: string[];
+  waiting_since?: number | null;
+  verdict?: SessionVerdict | null;
+  unread?: boolean;
+  ram_mb?: number | null;
+  started_at?: number | null;
+}
+
+export interface ModelSettings {
+  model: string;
+  effort: string;
+  models: { id: string; name: string }[];
+  efforts: string[];
 }
 
 export interface Skill {
@@ -223,23 +349,38 @@ export async function getJson<T>(url: string): Promise<T> {
   return response.json();
 }
 
-export async function sendRequest(url: string, method: "POST" | "PATCH" | "DELETE", body?: unknown): Promise<string | null> {
+type SendMethod = "POST" | "PATCH" | "DELETE";
+
+export interface Answer<T> {
+  status: number;
+  body: T | null;
+  error: string | null;
+  lowRam: LowRam | null;
+}
+
+export async function askServer<T>(url: string, method: SendMethod, body?: unknown, signal?: AbortSignal): Promise<Answer<T>> {
   try {
     const response = await fetch(url, {
       method,
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
-    if (response.ok) return null;
-    const failure = await response.json().catch(() => null);
-    return failure?.error ?? `Request failed (${response.status})`;
+    const answer = await response.json().catch(() => null);
+    if (response.ok) return { status: response.status, body: answer, error: null, lowRam: null };
+    const error = answer?.error ?? `Request failed (${response.status})`;
+    return { status: response.status, body: null, error, lowRam: answer?.low_ram ?? null };
   } catch {
-    return "Could not reach the server";
+    return { status: 0, body: null, error: "Could not reach the server", lowRam: null };
   }
 }
 
-export function withGroup(url: string, groupId: number | null): string {
-  return groupId === null ? url : `${url}?group=${groupId}`;
+export async function sendRequest(url: string, method: SendMethod, body?: unknown): Promise<string | null> {
+  return (await askServer(url, method, body)).error;
+}
+
+export function isRamLow(status: Status): boolean {
+  return status.ram_free_percent < status.min_free_percent;
 }
 
 export function formatTime(seconds: number | null): string {
@@ -272,4 +413,8 @@ export function getQueuePositions(sessions: Session[]): Map<number, number> {
     .filter((session) => session.queued && !session.first_mate)
     .sort((first, second) => (second.priority ?? 0) - (first.priority ?? 0) || first.id - second.id);
   return new Map(queued.map((session, index) => [session.id, index + 1]));
+}
+
+export function approveAudit(projectId: number): Promise<string | null> {
+  return sendRequest(`/api/audit/${projectId}/approve`, "POST", {});
 }

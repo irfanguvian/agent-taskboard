@@ -156,7 +156,7 @@ pub fn state_shown(state: Option<&str>, background: Option<&str>) -> Option<Stri
     }
 }
 
-fn mask(text: &str) -> String {
+pub(crate) fn mask(text: &str) -> String {
     let mut hide_next = false;
     text.split(' ')
         .map(|word| {

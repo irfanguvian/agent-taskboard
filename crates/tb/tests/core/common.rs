@@ -8,7 +8,9 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use tb::herdr::{AgentInfo, AgentState, Herdr, HerdrPane, PromptOutcome, StartOutcome, Worktree};
+use tb::herdr::{
+    AgentInfo, AgentLook, AgentState, Herdr, HerdrPane, PromptOutcome, StartOutcome, Worktree,
+};
 use tb::system::{Clock, Lavish, MemoryProbe, Notifier, ProcessRow, ProcessTable};
 use tb::{App, Config, Deps};
 
@@ -49,6 +51,13 @@ pub enum Call {
     WorkspaceClose {
         workspace: String,
     },
+    AgentEnd {
+        pane: String,
+    },
+    PaneRun {
+        pane: String,
+        command: String,
+    },
 }
 
 #[derive(Default)]
@@ -60,6 +69,8 @@ pub struct FakeHerdr {
     pub attach: Mutex<Vec<String>>,
     pub created: Mutex<u32>,
     pub busy_starts: Mutex<u32>,
+    pub busy_panes: Mutex<Vec<String>>,
+    pub waiting_lines: Mutex<Vec<String>>,
     pub fail_start_once: Mutex<Option<String>>,
     pub fail_prompt_once: Mutex<Option<String>>,
     pub screen_text: Mutex<Option<String>>,
@@ -70,6 +81,11 @@ pub struct FakeHerdr {
     pub terminals: Mutex<std::collections::HashMap<String, String>>,
     pub prompt_outcomes: Mutex<Vec<PromptOutcome>>,
     pub wait_working_results: Mutex<Vec<bool>>,
+    pub focused: Mutex<Vec<String>>,
+    pub shown: Mutex<u32>,
+    pub looks: Mutex<std::collections::HashMap<String, AgentLook>>,
+    pub closed_panes: Mutex<Vec<String>>,
+    pub renamed: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeHerdr {
@@ -190,8 +206,15 @@ impl Herdr for FakeHerdr {
         }
         {
             let mut busy = self.busy_starts.lock().unwrap();
-            if *busy > 0 {
-                *busy -= 1;
+            let is_taken = self.has_waiting_line(pane_id)
+                || self
+                    .busy_panes
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|pane| pane == pane_id);
+            if *busy > 0 || is_taken {
+                *busy = busy.saturating_sub(1);
                 return Err(anyhow::anyhow!(
                     "herdr agent start: agent target pane {pane_id} is not an available shell (agent_pane_busy)"
                 ));
@@ -212,7 +235,19 @@ impl Herdr for FakeHerdr {
             pane: pane_id.to_string(),
             keys: keys.to_vec(),
         });
+        self.waiting_lines
+            .lock()
+            .unwrap()
+            .retain(|pane| pane != pane_id);
         Ok(())
+    }
+
+    fn has_waiting_line(&self, pane_id: &str) -> bool {
+        self.waiting_lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|pane| pane == pane_id)
     }
 
     fn agent_wait_idle(&self, name: &str) -> anyhow::Result<()> {
@@ -253,6 +288,68 @@ impl Herdr for FakeHerdr {
         } else {
             Ok(results.remove(0))
         }
+    }
+
+    fn agent_focus(&self, name: &str) -> anyhow::Result<()> {
+        self.focused.lock().unwrap().push(name.to_string());
+        Ok(())
+    }
+
+    fn show(&self) -> anyhow::Result<()> {
+        *self.shown.lock().unwrap() += 1;
+        Ok(())
+    }
+
+    fn workspace_focus(&self, workspace_id: &str) -> anyhow::Result<()> {
+        self.focused.lock().unwrap().push(workspace_id.to_string());
+        Ok(())
+    }
+
+    fn agent_look(&self, name: &str) -> anyhow::Result<AgentLook> {
+        Ok(self
+            .looks
+            .lock()
+            .unwrap()
+            .get(name)
+            .copied()
+            .unwrap_or_default())
+    }
+
+    fn agent_end(&self, pane_id: &str) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push(Call::AgentEnd {
+            pane: pane_id.to_string(),
+        });
+        self.agents
+            .lock()
+            .unwrap()
+            .retain(|agent| agent.pane_id != pane_id);
+        Ok(())
+    }
+
+    fn pane_run(&self, pane_id: &str, command: &str) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push(Call::PaneRun {
+            pane: pane_id.to_string(),
+            command: command.to_string(),
+        });
+        self.waiting_lines.lock().unwrap().push(pane_id.to_string());
+        Ok(())
+    }
+
+    fn has_pane(&self, pane_id: &str) -> bool {
+        !self
+            .closed_panes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|pane| pane == pane_id)
+    }
+
+    fn agent_rename(&self, pane_id: &str, name: &str) -> anyhow::Result<()> {
+        self.renamed
+            .lock()
+            .unwrap()
+            .push((pane_id.to_string(), name.to_string()));
+        Ok(())
     }
 
     fn agent_list(&self) -> anyhow::Result<Vec<AgentInfo>> {

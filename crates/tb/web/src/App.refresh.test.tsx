@@ -195,13 +195,13 @@ describe("board refresh", () => {
     expect(loadsOf("/api/reminders")).toBe(0);
   });
 
-  it("U25 G3: the board asks for live sessions and live jobs, and a First-mate-only group has no filter chip", async () => {
+  it("U25 G3: the board asks for live sessions and live jobs, and no group has a filter chip", async () => {
     render(<App />);
     await screen.findByTestId("card-1");
     await waitFor(() => expect(loadsOf("/api/jobs")).toBe(1));
     expect(loaded().filter((url) => url.startsWith("/api/sessions"))).toEqual(["/api/sessions?live=1"]);
     expect(loaded().filter((url) => url.startsWith("/api/jobs"))).toEqual(["/api/jobs?live=1"]);
-    expect(screen.getByTestId("group-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("group-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("group-3")).not.toBeInTheDocument();
   });
 
@@ -225,7 +225,8 @@ describe("board refresh", () => {
     expect(loaded().sort()).toEqual(["/api/groups", "/api/jobs?live=1", "/api/sessions?live=1", "/api/status"]);
   });
 
-  it("U27 G1: a pane reload during a slow board load keeps both results", async () => {
+  it("U27 G1: a pane reload during a slow board load keeps both results, the pane on Home and the card on the board", async () => {
+    const user = userEvent.setup();
     await renderLoadedBoard();
     const answer = fetchMock.getMockImplementation() as (input: string, init?: { method?: string }) => Promise<unknown>;
     let releaseSessions = () => {};
@@ -241,10 +242,12 @@ describe("board refresh", () => {
     await emit("sessions");
     await waitFor(() => expect(loadsOf("/api/sessions")).toBe(1));
     await emit("herdr");
+    await user.click(screen.getByTestId("tab-home"));
     expect(await screen.findByText("Second title")).toBeInTheDocument();
     sessions.push(session(3, "Late card", 1, "planning"));
     await act(async () => releaseSessions());
-    expect(await screen.findByTestId("card-3")).toBeInTheDocument();
     expect(screen.getByText("Second title")).toBeInTheDocument();
+    await user.click(screen.getByTestId("tab-board"));
+    expect(await screen.findByTestId("card-3")).toBeInTheDocument();
   });
 });

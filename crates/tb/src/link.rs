@@ -31,6 +31,7 @@ fn ticket_of_claude(connection: &Connection, claude_id: &str) -> Outcome<Option<
 
 fn phase_after_link(row: &SessionRow) -> &str {
     match row.phase.as_str() {
+        _ if row.dispatch => "working",
         "done" => "final",
         "backlog" => row
             .stop_phase
@@ -129,17 +130,10 @@ impl App {
         self.with_db(|connection| {
             let transaction = connection.unchecked_transaction()?;
             transaction.execute(
-                "UPDATE sessions SET phase = ?1, pane_id = ?2, workspace_id = ?3, agent_name = ?4, closed = 0, stopped = 0, paused_at = NULL, pause_note = NULL, ended_at = NULL, error = NULL, pending_message = NULL, eta_at = NULL, waiting_source = NULL, state = NULL WHERE id = ?5",
+                "UPDATE sessions SET phase = ?1, pane_id = ?2, workspace_id = ?3, agent_name = ?4, closed = 0, stopped = 0, paused_at = NULL, pause_note = NULL, ended_at = NULL, error = NULL, pending_message = NULL, eta_at = NULL, waiting_source = NULL, state = NULL, question = NULL, busy_since = NULL, asleep_at = NULL, folded_into = NULL WHERE id = ?5",
                 params![phase_after_link(&row), pane, workspace, name, row.id],
             )?;
-            transaction.execute(
-                "DELETE FROM claude_ids WHERE session_id = ?1 AND claude_id = ?2",
-                params![row.id, claude_id],
-            )?;
-            transaction.execute(
-                "INSERT INTO claude_ids (session_id, claude_id, at) VALUES (?1, ?2, ?3)",
-                params![row.id, claude_id, self.now()],
-            )?;
+            store::note_newest_claude(&transaction, row.id, claude_id, self.now())?;
             store::add_event(&transaction, row.id, "linked", &name, self.now())?;
             if let Some(paused_at) = row.paused_at {
                 let workers = store::sessions_where(

@@ -369,7 +369,7 @@ button.card:active { opacity: 0.7; }
 .input:focus, .field :is(input, select, textarea):focus { border-color: var(--accent); box-shadow: var(--focus); }
 .field .hint { color: var(--fg-muted); font: 400 var(--footnote) var(--font); }
 .field .err, .err { color: var(--danger); font: 400 var(--footnote) var(--font); overflow-wrap: anywhere; }
-select.input, .field select { appearance: none; padding-right: 32px; cursor: pointer;
+select.input, .field select:not([multiple]) { appearance: none; padding-right: 32px; cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, var(--fg-subtle) 50%), linear-gradient(-45deg, transparent 50%, var(--fg-subtle) 50%);
   background-position: right 16px top 50%, right 11px top 50%; background-size: 5px 5px; background-repeat: no-repeat; }
 

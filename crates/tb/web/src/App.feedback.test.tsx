@@ -190,15 +190,16 @@ describe("From herdr", () => {
   it("U22 F9: your herdr panes show with title, folder and state; a pane opens a sheet with its terminal and a send box", async () => {
     const user = userEvent.setup();
     render(<App />);
-    const section = await screen.findByRole("region", { name: "From herdr" });
-    const pane = await within(section).findByTestId("herdr-w9:p1");
+    await user.click(await screen.findByTestId("tab-home"));
+    const section = await screen.findByRole("region", { name: "Running" });
+    const pane = await within(section).findByTestId("pane-w9:p1");
     expect(pane).toHaveTextContent("My work");
     expect(pane).toHaveTextContent("/work/mine");
     expect(pane).toHaveTextContent("Waiting");
     await user.click(pane);
-    const sheet = await screen.findByTestId("herdr-detail");
+    const sheet = await screen.findByRole("dialog", { name: "My work" });
     expect(within(sheet).getByTestId("terminal")).toHaveTextContent("terminal w9:p1");
-    await user.type(within(sheet).getByLabelText("Message to the pane"), "keep going{Enter}");
+    await user.type(within(sheet).getByLabelText("Message"), "keep going{Enter}");
     await waitFor(() => expect(bodyOf("/api/herdr/send")).toEqual({ pane: "w9:p1", text: "keep going" }));
   });
 });

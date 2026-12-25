@@ -48,7 +48,10 @@ export default function Sheet({ label, labelledBy, testId, isBottom = false, isW
 
   function handleKeyDown(event: KeyboardEvent) {
     if ((event.target as HTMLElement).closest(".terminal-host")) return;
-    if (event.key === "Escape") onClose();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    }
     if (event.key === "Tab") trapTab(event);
   }
 

@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,13 +12,17 @@ use crate::system::{Clock, LavishCli, MacMemory, MacNotifier, SystemClock};
 use crate::{App, Config, Deps};
 
 pub const DEFAULT_PORT: u16 = 7777;
-const HOOK_EVENTS: [&str; 5] = [
+const HOOK_EVENTS: [&str; 7] = [
     "SessionStart",
     "PreToolUse",
     "PostToolUse",
     "Notification",
     "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
 ];
+const HOOK_SECS: u64 = 5;
+const HOOK_SECS_WITH_A_WAIT: u64 = 330;
 
 pub fn base_url() -> String {
     std::env::var("TB_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{DEFAULT_PORT}"))
@@ -147,7 +151,7 @@ pub fn pane_key(pane: &str, socket: Option<&str>) -> String {
     }
 }
 
-fn pane_from_env() -> Option<String> {
+pub(crate) fn pane_from_env() -> Option<String> {
     let pane = std::env::var("HERDR_PANE_ID").ok()?;
     let socket = std::env::var("HERDR_SOCKET_PATH").ok();
     Some(pane_key(&pane, socket.as_deref()))
@@ -240,6 +244,10 @@ pub fn session_line(session: &Value) -> String {
     }
 }
 
+fn is_inside_claude() -> bool {
+    std::env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty())
+}
+
 fn command_new(args: &[String]) -> Step<String> {
     let title = positional(args).join(" ");
     if title.trim().is_empty() {
@@ -258,11 +266,165 @@ fn command_new(args: &[String]) -> Step<String> {
         "POST",
         "/api/sessions",
         Some(with_caller_pane(
-            json!({"title": title, "repo": absolute_page(&repo), "prompt": prompt}),
+            json!({"title": title, "repo": absolute_page(&repo), "prompt": prompt, "by_hand": !is_inside_claude()}),
         )),
         "session",
     )?;
     Ok(format!("session {} queued", session["id"]))
+}
+
+const GO_USAGE: &str = "usage: tb go [--in <project>] [--force] <prompt>";
+
+struct GoArgs<'a> {
+    project: Option<&'a str>,
+    force: bool,
+    words: String,
+}
+
+fn go_args(args: &[String]) -> Step<GoArgs<'_>> {
+    let mut project = None;
+    let mut force = false;
+    let mut rest = args;
+    loop {
+        rest = match rest {
+            [option, name, after @ ..] if option == "--in" => {
+                project = Some(name.as_str());
+                after
+            }
+            [option, after @ ..] if option == "--force" => {
+                force = true;
+                after
+            }
+            _ => break,
+        };
+    }
+    let words = rest.join(" ");
+    if words.trim().is_empty() {
+        return Err(fail(2, GO_USAGE));
+    }
+    Ok(GoArgs {
+        project,
+        force,
+        words,
+    })
+}
+
+fn project_name(projects: &[Value], id: &Value) -> String {
+    projects
+        .iter()
+        .find(|project| project["id"] == *id)
+        .and_then(|project| project["name"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn project_named(projects: &[Value], name: &str) -> Step<Value> {
+    let names: Vec<&str> = projects
+        .iter()
+        .filter_map(|project| project["name"].as_str())
+        .collect();
+    names
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(name.trim()))
+        .map(|position| projects[position]["id"].clone())
+        .ok_or_else(|| {
+            fail(
+                2,
+                format!("no project named {name}. Yours: {}", names.join(", ")),
+            )
+        })
+}
+
+fn ask_for_project(projects: &[Value], three: &[Value]) -> Step<Value> {
+    if !std::io::stdin().is_terminal() {
+        let choices: Vec<String> = three
+            .iter()
+            .map(|id| format!("  tb go --in \"{}\" ...", project_name(projects, id)))
+            .collect();
+        return Err(fail(
+            2,
+            format!(
+                "Where should this run? Say it with --in:\n{}",
+                choices.join("\n")
+            ),
+        ));
+    }
+    eprintln!("Where should this run?");
+    for (position, id) in three.iter().enumerate() {
+        eprintln!("  {} {}", position + 1, project_name(projects, id));
+    }
+    eprint!("1 to {}, or Enter to stop: ", three.len());
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|error| fail(1, error.to_string()))?;
+    answer
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| three.get(number.checked_sub(1)?))
+        .cloned()
+        .ok_or_else(|| fail(2, "stopped, nothing was sent"))
+}
+
+fn guessed_project(projects: &[Value], words: &str) -> Step<Value> {
+    let guess = expect_ok(
+        "POST",
+        "/api/guess",
+        Some(json!({"text": words})),
+        "projects",
+    )?;
+    if guess["state"] == "sure" {
+        return Ok(guess["project_id"].clone());
+    }
+    let three = guess["three"].as_array().cloned().unwrap_or_default();
+    ask_for_project(projects, &three)
+}
+
+fn low_ram_text(answer: &Value) -> String {
+    let apps: Vec<String> = answer["low_ram"]["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|app| Some(format!("{} ({} MB)", app["name"].as_str()?, app["mb"])))
+        .collect();
+    let error = answer["error"].as_str().unwrap_or_default();
+    if apps.is_empty() {
+        return format!("{error} Start it anyway with --force");
+    }
+    format!(
+        "{error} Close {} or start it anyway with --force",
+        apps.join(", ")
+    )
+}
+
+fn command_go(args: &[String]) -> Step<String> {
+    let go = go_args(args)?;
+    let projects = expect_ok("GET", "/api/projects", None, "projects")?;
+    let projects = projects.as_array().cloned().unwrap_or_default();
+    let project_id = match go.project {
+        Some(name) => project_named(&projects, name)?,
+        None => guessed_project(&projects, &go.words)?,
+    };
+    let (status, answer) = call(
+        "POST",
+        "/api/go",
+        Some(json!({"text": go.words, "project_id": project_id, "force": go.force})),
+    )?;
+    match status {
+        201 => Ok(format!(
+            "run {} starts in {}",
+            answer["session"]["id"],
+            project_name(&projects, &project_id)
+        )),
+        409 => Err(fail(1, low_ram_text(&answer))),
+        _ => Err(fail(
+            1,
+            answer["error"]
+                .as_str()
+                .unwrap_or("tb serve did not start it"),
+        )),
+    }
 }
 
 fn command_job(args: &[String]) -> Step<String> {
@@ -596,8 +758,13 @@ fn command_hooks(args: &[String]) -> Step<String> {
             *hooks = json!({});
         }
         for event in HOOK_EVENTS {
+            let seconds = if event == "PreToolUse" {
+                HOOK_SECS_WITH_A_WAIT
+            } else {
+                HOOK_SECS
+            };
             let mut entry =
-                json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]});
+                json!({"hooks": [{"type": "command", "command": command, "timeout": seconds}]});
             if event.ends_with("ToolUse") {
                 entry["matcher"] = json!("*");
             }
@@ -929,28 +1096,30 @@ fn command_open() -> Step<String> {
     Ok(url)
 }
 
-pub fn hook() -> i32 {
-    let Some(pane) = pane_from_env() else {
-        return 0;
-    };
-    let mut input = String::new();
-    if std::io::stdin()
-        .take(1 << 20)
-        .read_to_string(&mut input)
-        .is_err()
-    {
-        return 0;
+const MODEL_USAGE: &str = "usage: tb model [<model>] [<low|medium|high|xhigh|max>]";
+
+fn command_model(args: &[String]) -> Step<String> {
+    let mut chosen = expect_ok("GET", "/api/settings", None, "settings")?;
+    let is_effort = |word: &str| crate::settings::EFFORTS.contains(&word);
+    match args {
+        [] => {}
+        [effort] if is_effort(effort) => chosen["effort"] = json!(effort),
+        [model] => chosen["model"] = json!(model),
+        [model, effort] => {
+            chosen["model"] = json!(model);
+            chosen["effort"] = json!(effort);
+        }
+        _ => return Err(fail(2, MODEL_USAGE)),
     }
-    let Ok(event) = serde_json::from_str::<Value>(&input) else {
-        return 0;
-    };
-    let _ = post_json(
-        &base_url(),
-        "/api/hook",
-        &json!({"pane": pane, "event": event}),
-        Duration::from_millis(600),
-    );
-    0
+    if !args.is_empty() {
+        let body = json!({"model": chosen["model"], "effort": chosen["effort"]});
+        chosen = expect_ok("POST", "/api/settings", Some(body), "settings")?;
+    }
+    Ok(format!(
+        "{} {}",
+        chosen["model"].as_str().unwrap_or(""),
+        chosen["effort"].as_str().unwrap_or("")
+    ))
 }
 
 const FIRST_MATE_HERDR_SESSION: &str = "taskboard";
@@ -1031,6 +1200,9 @@ pub fn serve(args: &[String]) -> i32 {
     config.max_running = usize::MAX;
     config.min_free_percent = 12;
     config.total_ram_mb = total_ram_mb();
+    config.history_file = config.home_dir.join(".claude").join("history.jsonl");
+    config.guess_command = crate::guess::small_call();
+    config.wake = Arc::new(crate::system::MacWake);
     if let Some(model) = std::env::var("TB_MODEL")
         .ok()
         .filter(|model| !model.is_empty())
@@ -1078,6 +1250,8 @@ pub fn serve(args: &[String]) -> i32 {
 const USAGE: &str = "usage:
   tb serve [--port N]                 run the board (127.0.0.1)
   tb open                             open the board in the browser
+  tb go [--in <project>] [--force] <prompt>
+                                      send work from anywhere, the board finds the project
   tb new <title> [--repo D] [--prompt T]
   tb job --file <job.json>            parts: [{title, scope, goal, done_check}]
   tb list [--group ID] | tb status
@@ -1090,6 +1264,7 @@ const USAGE: &str = "usage:
   tb resume <id>                      on a Done ticket: bring it back from History
   tb remind \"text\" [--due YYYY-MM-DD|tomorrow] | tb remind clear <id>
   tb group list | rename <id> <name> | merge <into> <from> | delete <id>
+  tb model [<model>] [<effort>]       the model of new sessions, for example: tb model claude-opus-5-6 high
   tb hooks install | uninstall        Claude Code hooks in ~/.claude/settings.json
   inside a session: tb phase <planning|working|reviewing|final> [--page F]
                     tb title \"text\"     name this pane's card after the current task
@@ -1098,7 +1273,9 @@ const USAGE: &str = "usage:
                     tb update \"text\"    First mate only: a note for the board bar
                     tb next \"Ticket | why it waits\" ... | tb next --clear
                                         orchestrator only: the tickets that wait
-  tb hook                             (called by Claude Code hooks)";
+  tb hook                             (called by Claude Code hooks)
+  tb rest <claude session> <model> <effort>
+                                      (the waiting line of a sleeping run)";
 
 fn print(result: Step<String>) -> i32 {
     match result {
@@ -1119,7 +1296,10 @@ pub fn main(args: Vec<String>) -> i32 {
     let rest = args.get(2..).unwrap_or(&[]);
     match args.get(1).map(String::as_str) {
         Some("serve") => serve(rest),
-        Some("hook") => hook(),
+        Some("hook") => crate::hook::hook(),
+        Some("rest") => crate::sleep::rest(rest),
+        Some("model") => print(command_model(rest)),
+        Some("go") => print(command_go(rest)),
         Some("new") => print(command_new(rest)),
         Some("job") => print(command_job(rest)),
         Some("list") => print(command_list(rest)),
