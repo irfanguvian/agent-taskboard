@@ -11,6 +11,21 @@
 
 `tb` is one small Rust program that runs on your own Mac. Every run is a normal Claude Code session in a terminal you can open, read and type into. The terminal way of working stays: you can still open sessions yourself, and the board shows them too.
 
+## What is new
+
+| Before | Now |
+|---|---|
+| Make a ticket and pick a folder | Type what you want. The board finds the project |
+| Write the same prompt again each time | One button, pressed by you or on Repeat |
+| Work you start waits in the queue until extra RAM is free | It starts at 12% free RAM. Only automatic work waits longer |
+| Your own terminal sessions are a plain list | You see their question and result, and answer from the board |
+| Open each session to find its result | Needs You and Ready to Read, on one page |
+| Finished sessions keep their RAM | They sleep after 10 quiet minutes and use about 4 MB |
+| Free RAM on the screen can be old | It updates by itself every few seconds |
+| The model is fixed in the program | Pick model and effort on the board, or with `tb model` |
+| Check your prompts by hand after a model update | Prompt Audit reports per project and changes nothing before your yes |
+| One more browser tab | Its own full-screen window, with one shortcut (⌥Space) |
+
 ## What you can do
 
 ### Send work without picking a folder
