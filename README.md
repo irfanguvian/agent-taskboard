@@ -147,7 +147,7 @@ Then open http://127.0.0.1:7777 (or run `tb open`). For the full-screen window, 
 
 ## Bigger jobs: tickets and the First mate
 
-A run is one prompt. For work that needs a plan, press New on the Board. A ticket moves itself through six columns, and only you press Done.
+A run is one prompt. For work that needs a plan, press New on the Board. A ticket moves itself through five columns. Only you press Done, and then you find it under History.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/board-dark.webp">
