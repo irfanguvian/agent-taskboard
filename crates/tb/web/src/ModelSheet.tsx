@@ -58,10 +58,10 @@ export default function ModelSheet({ settings, onChanged, onToast, onClose }: Mo
           </p>
         )}
         <div className="sheet-actions">
-          <button type="button" className="btn btn-gray" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn" disabled={isBusy}>
+          <button type="submit" className="btn btn-primary" disabled={isBusy}>
             Save
           </button>
         </div>

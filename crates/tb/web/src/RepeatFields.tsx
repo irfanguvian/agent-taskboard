@@ -47,7 +47,7 @@ export default function RepeatFields({ isOn, plan, onSwitch, onPlanChange }: Rep
         Repeat by Itself
         <input type="checkbox" className="switch" checked={isOn} onChange={(event) => onSwitch(event.target.checked)} />
       </label>
-      {!isOn && <p className="t-footnote subtle">Off: it runs only when you press it.</p>}
+      {!isOn && <p className="t-small subtle">Off: it runs only when you press it.</p>}
       {isOn && (
         <>
           <div className="repeat-times">
@@ -80,7 +80,7 @@ export default function RepeatFields({ isOn, plan, onSwitch, onPlanChange }: Rep
               <button
                 key={name}
                 type="button"
-                className="filter-chip"
+                className="day"
                 aria-label={name}
                 aria-pressed={plan.days[index]}
                 onClick={() => toggleDay(index)}
@@ -89,10 +89,10 @@ export default function RepeatFields({ isOn, plan, onSwitch, onPlanChange }: Rep
               </button>
             ))}
           </div>
-          <p className="t-subheadline" aria-live="polite">
+          <p aria-live="polite">
             {getNormalDayText(plan)}
           </p>
-          <div className="repeat-rules t-footnote subtle">
+          <div className="repeat-rules t-small subtle">
             {!isDaily && <p>Press it yourself, and the count starts again from there.</p>}
             <p>Lid closed: nothing starts. Open it, and one run starts, not all the missed ones.</p>
             <p>It never runs twice at the same time, and it waits until enough RAM is free.</p>

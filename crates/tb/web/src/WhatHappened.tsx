@@ -58,23 +58,22 @@ export default function WhatHappened({ session, updates, updatesVersion }: WhatH
       at: entry.at,
       title: entry.session?.title ?? null,
       text: getSentence(entry),
-      hue: entry.kind === "waiting" ? "hue-peach" : entry.detail === "final" ? "hue-mint" : "hue-gray",
+      isYourTurn: entry.kind === "waiting",
     })),
-    ...updates.map((update) => ({ at: update.at, title: null, text: update.text, hue: "hue-lavender" })),
+    ...updates.map((update) => ({ at: update.at, title: null, text: update.text, isYourTurn: false })),
   ].sort((first, second) => second.at - first.at);
 
   return (
-    <section className="story" aria-label="What Happened">
-      <h3 className="t-headline">What Happened</h3>
+    <section className="popup-story" aria-label="What Happened">
+      <h3>What Happened</h3>
       {lines.length === 0 ? (
-        <p className="t-footnote subtle">{isFailed ? "Could not load what happened." : "Nothing yet."}</p>
+        <p className="subtle">{isFailed ? "Could not load what happened." : "Nothing yet."}</p>
       ) : (
-        <ol className="story-lines">
+        <ol>
           {lines.map((line, index) => (
             <li key={`${line.at}-${index}`}>
-              <span className="t-footnote subtle num">{formatClock(line.at)}</span>
-              <span className={`dot ${line.hue}`} />
-              <span className="story-text">
+              <time>{formatClock(line.at)}</time>
+              <span data-turn={line.isYourTurn}>
                 {line.title && <span className="muted">{line.title}: </span>}
                 <span>{line.text}</span>
               </span>

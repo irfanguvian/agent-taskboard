@@ -1,0 +1,18 @@
+.sheet-form { display: grid; gap: 14px; min-width: 0; }
+.button-actions > :is(.btn-quiet, p) { margin-right: auto; }
+
+.repeat { display: grid; gap: 10px; }
+.repeat-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 500; cursor: pointer; }
+.repeat-times { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
+.repeat-days { display: flex; gap: 4px; }
+.repeat-rules { display: grid; gap: 4px; }
+.day { flex: 1; height: 26px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--fg-muted); text-align: center; }
+.day[aria-pressed="true"] { border-color: transparent; background: var(--ink); color: var(--on-ink); }
+
+.slash-field { position: relative; display: grid; flex: 1; min-width: 0; }
+.slash-list { max-height: 260px; margin-top: 4px; overflow: auto; }
+.slash-option { min-width: 0; }
+.slash-option [data-skill-name] { flex: none; font: 600 12px/18px var(--mono); }
+.slash-description { min-width: 0; margin-left: auto; overflow: hidden; color: var(--fg-subtle); text-overflow: ellipsis; white-space: nowrap; }
+.folder-path { min-width: 0; overflow-wrap: anywhere; }
+.folder-option > .slash-description { flex: none; }

@@ -24,15 +24,15 @@ export default function CopyText({ label, text, testId, emptyText }: CopyTextPro
 
   return (
     <div className="copy-row">
-      <span className="t-footnote copy-label">{label}</span>
+      <span className="t-small copy-label">{label}</span>
       {text === null ? (
-        <span className="t-footnote subtle">{emptyText}</span>
+        <span className="t-small subtle">{emptyText}</span>
       ) : (
         <>
           <code className="copy-text" data-testid={testId}>
             {text}
           </code>
-          <button type="button" className="btn btn-gray btn-sm" onClick={copyToClipboard}>
+          <button type="button" className="btn" onClick={copyToClipboard}>
             <Icon name={copied ? "check" : "copy"} />
             {copied ? "Copied" : `Copy ${label.toLowerCase()}`}
           </button>

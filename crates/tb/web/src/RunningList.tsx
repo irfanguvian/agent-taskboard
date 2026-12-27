@@ -1,82 +1,72 @@
-import { HerdrPane, Project, Session, formatRam, formatRunTime } from "./api";
-import { getPanePill, getPaneTitle, getProjectName, getRunDoing, getRunPill, getRunProject, getRunTime } from "./runs";
-
-interface RunRowProps {
-  testId: string;
-  pill: { label: string; hue: string };
-  title: string;
-  about: string;
-  ram?: string;
-  time?: string;
-  onOpen: () => void;
-}
-
-function RunRow({ testId, pill, title, about, ram, time, onOpen }: RunRowProps) {
-  return (
-    <button type="button" className="run-row" data-testid={testId} aria-haspopup="dialog" onClick={onOpen}>
-      <span className={`pill ${pill.hue}`}>
-        <span>{pill.label}</span>
-      </span>
-      <span className="need-text">
-        <span className="cell-title">{title}</span>
-        <span className="cell-sub">{about}</span>
-      </span>
-      {ram && <span className="num run-ram">{ram}</span>}
-      {time && <span className="num">{time}</span>}
-    </button>
-  );
-}
+import AgentRow, { AgentGroup } from "./AgentRow";
+import { getActivityLine } from "./Board";
+import { HerdrPane, PHASE_LABELS, Project, Session } from "./api";
+import { getWatchingText } from "./family";
+import { getPaneLabel, getPaneLook, getPaneTitle, getProjectName, getRunDoing, getRunLabel, getRunLook, getRunProject, getTicketLook } from "./runs";
 
 interface RunningListProps {
-  runs: Session[] | null;
+  runs: Session[];
+  tickets: Session[];
   panes: HerdrPane[];
   projects: Project[] | null;
+  groupNames: Map<number, string>;
   onOpenRun: (session: Session) => void;
   onOpenPane: (pane: HerdrPane) => void;
+  onOpenSession: (id: number) => void;
 }
 
-export default function RunningList({ runs, panes, projects, onOpenRun, onOpenPane }: RunningListProps) {
+export default function RunningList({ runs, tickets, panes, projects, groupNames, onOpenRun, onOpenPane, onOpenSession }: RunningListProps) {
   return (
-    <section className="home-part is-running" aria-label="Running">
-      <div className="part-head">
-        <h2 className="t-headline">Running</h2>
-        {runs !== null && (
-          <span className="t-footnote subtle">
-            {runs.length} from the board, {panes.length} of yours in herdr
-          </span>
-        )}
-      </div>
-      {runs === null ? (
-        <div className="skel part-skel" />
-      ) : (
-        <div className="card card-flush">
-          {runs.length + panes.length === 0 && <p className="part-empty">Nothing runs now.</p>}
-          {runs.map((session) => (
-            <RunRow
-              key={session.id}
-              testId={`run-${session.id}`}
-              pill={getRunPill(session)}
-              title={session.title}
-              about={[getRunDoing(session), getRunProject(projects, session)].filter(Boolean).join(" · ")}
-              ram={session.ram_mb === null ? undefined : formatRam(session.ram_mb)}
-              time={getRunTime(session)}
-              onOpen={() => onOpenRun(session)}
-            />
-          ))}
-          {panes.map((pane) => (
-            <RunRow
-              key={pane.pane}
-              testId={`pane-${pane.pane}`}
-              pill={getPanePill(pane)}
-              title={getPaneTitle(pane)}
-              about={`${pane.verdict?.text ?? "You opened it in herdr"} · ${getProjectName(projects, pane.project_id, pane.cwd)}`}
-              ram={pane.ram_mb == null ? undefined : formatRam(pane.ram_mb)}
-              time={pane.started_at == null ? undefined : formatRunTime(Date.now() / 1000 - pane.started_at)}
-              onOpen={() => onOpenPane(pane)}
-            />
-          ))}
-        </div>
-      )}
-    </section>
+    <AgentGroup name="Running" count={runs.length + tickets.length + panes.length} spokenEmpty="Nothing runs now.">
+      {runs.map((session) => {
+        const doing = getRunDoing(session);
+        return (
+          <AgentRow
+            key={session.id}
+            testId={`run-${session.id}`}
+            look={getRunLook(session)}
+            lastStepAt={session.activity?.at}
+            title={session.title}
+            text={doing ?? getRunLabel(session)}
+            isLive={doing !== null}
+            project={getRunProject(projects, session)}
+            ramMb={session.ram_mb}
+            since={session.started_at ?? session.created_at}
+            onOpen={() => onOpenRun(session)}
+          />
+        );
+      })}
+      {tickets.map((ticket) => {
+        const doing = getWatchingText(ticket) ?? getActivityLine(ticket);
+        return (
+          <AgentRow
+            key={ticket.id}
+            testId={`agent-${ticket.id}`}
+            look={getTicketLook(ticket)}
+            lastStepAt={ticket.activity?.at}
+            title={ticket.title}
+            text={doing ?? PHASE_LABELS[ticket.phase]}
+            isLive={doing !== null}
+            project={groupNames.get(ticket.group_id)}
+            ramMb={ticket.ram_mb}
+            since={ticket.started_at ?? ticket.created_at}
+            onOpen={() => onOpenSession(ticket.id)}
+          />
+        );
+      })}
+      {panes.map((pane) => (
+        <AgentRow
+          key={pane.pane}
+          testId={`pane-${pane.pane}`}
+          look={getPaneLook(pane)}
+          title={getPaneTitle(pane)}
+          text={pane.verdict?.text ?? getPaneLabel(pane)}
+          project={getProjectName(projects, pane.project_id, pane.cwd)}
+          ramMb={pane.ram_mb}
+          since={pane.started_at}
+          onOpen={() => onOpenPane(pane)}
+        />
+      ))}
+    </AgentGroup>
   );
 }

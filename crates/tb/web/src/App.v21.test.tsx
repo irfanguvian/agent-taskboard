@@ -143,20 +143,13 @@ describe("v2.1 board", () => {
     expect(within(card).getByText("Fix login").classList.contains("pill")).toBe(false);
   });
 
-  it("U11 E4: the toolbar has no group chips and rename lives in a Groups dialog", async () => {
-    const user = userEvent.setup();
+  it("U11 E4: the toolbar has no group chips and no way to edit groups", async () => {
     render(<App />);
     await screen.findByTestId("card-1");
     expect(screen.queryByRole("complementary", { name: "Groups" })).toBeNull();
     const toolbar = screen.getByTestId("toolbar");
     for (const id of ["group-all", "group-1", "group-2"]) expect(within(toolbar).queryByTestId(id)).toBeNull();
-    await user.click(within(toolbar).getByRole("button", { name: "Edit groups" }));
-    const dialog = await screen.findByRole("dialog", { name: "Groups" });
-    const field = within(dialog).getByLabelText("Rename shop");
-    await user.clear(field);
-    await user.type(field, "Shop stack");
-    await user.click(within(dialog).getByRole("button", { name: "Save shop" }));
-    await waitFor(() => expect(bodyOf("/api/groups/1")).toEqual({ name: "Shop stack" }));
+    expect(within(toolbar).queryByRole("button", { name: /groups/i })).toBeNull();
   });
 
   it("U12 E9: a card opens a bottom sheet dialog that closes by Esc, Close and the scrim", async () => {

@@ -9,7 +9,7 @@ In this repo:
 - `crates/tb/web/src/main.tsx` imports `design/foundation.css`. Edit the design copy only. Never copy tokens into app CSS.
 - tb sends a CSP with `default-src 'self'`: no CDN fonts or scripts. Fonts come from the foundation's system stack.
 - Build DOM with JSX only, never `innerHTML` or `dangerouslySetInnerHTML`.
-- `<body class="app">` turns on the desktop app density (DESIGN.md §17). Shared parts (buttons, pills, cards, table, sheet, drawer, toasts) live in the foundation; app CSS only lays them out.
+- Shared parts (buttons, tabs, fields, tables, menus, sheets, toasts) live in the foundation (DESIGN.md §7). The files in `crates/tb/web/src/styles/`, one per part of the app, only place them.
 - Icons are lucide paths in `crates/tb/web/src/icons.tsx`, never icon files or a CDN.
 - No comments in code.
 

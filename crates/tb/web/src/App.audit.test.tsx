@@ -235,7 +235,7 @@ describe("the prompt audit", () => {
     expect(need).toHaveTextContent("2 places have changes that wait for your yes.");
     expect(within(needs).queryByText("Nobody waits for you.")).toBeNull();
     expect(within(needs).getByText("1")).toBeInTheDocument();
-    expect(screen.getByTestId("tab-home")).toHaveTextContent("Home1");
+    expect(screen.getByTestId("tab-home")).toHaveTextContent("Agents1");
     expect(screen.getByText(/1 need you/)).toBeInTheDocument();
     const ready = screen.getByRole("region", { name: "Ready to Read" });
     expect(within(ready).getByTestId("run-70")).toBeInTheDocument();
@@ -245,12 +245,12 @@ describe("the prompt audit", () => {
     expect(screen.getByTestId("tab-audit")).toHaveAttribute("aria-selected", "true");
   });
 
-  it("H27: without a waiting report Home has no audit row", async () => {
+  it("H27: without a waiting report Agents has no audit row", async () => {
     places = [place(SHOP, "Shop", "nothing_to_change")];
     render(<App />);
     expect(await screen.findByText("Nobody waits for you.")).toBeInTheDocument();
     expect(screen.queryByTestId("audit-need")).toBeNull();
-    expect(screen.getByTestId("tab-home")).toHaveTextContent(/^Home$/);
+    expect(screen.getByTestId("tab-home")).toHaveTextContent(/^Agents$/);
   });
 
   it("H28: the card tells the last audit, its sheet has no project and no Repeat", async () => {
@@ -297,15 +297,14 @@ describe("the prompt audit", () => {
     expect(within(sheet).getByRole("button", { name: "Overview" })).toHaveAttribute("aria-pressed", "true");
     for (const name of ["Commit and Push", "Continue"]) expect(within(sheet).queryByRole("button", { name })).toBeNull();
     expect(within(sheet).queryByLabelText("Move to another project")).toBeNull();
-    expect(within(sheet).getByLabelText("Message")).toBeInTheDocument();
+    expect(within(sheet).queryByRole("textbox")).toBeNull();
     await user.click(within(sheet).getByRole("button", { name: "Approve" }));
     expect(sent).toEqual([{ method: "POST", path: `/api/audit/${SHOP}/approve`, body: {} }]);
     expect(await screen.findByText("Changes Approved")).toBeInTheDocument();
     expect(within(sheet).getByRole("button", { name: "Overview" })).toHaveAttribute("aria-pressed", "true");
-    await user.type(within(sheet).getByLabelText("Message"), "yes, but only 1");
-    await user.click(within(sheet).getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true"));
-    expect(sent.at(-1)).toEqual({ method: "POST", path: "/api/sessions/81/send", body: { text: "yes, but only 1" } });
+    await user.click(within(sheet).getByRole("button", { name: "Terminal" }));
+    expect(within(sheet).getByTestId("terminal")).toBeVisible();
+    expect(within(sheet).queryByRole("button", { name: "Send" })).toBeNull();
   });
 
   it("H31: a report whose place is in line can be read, but not approved again", async () => {
@@ -327,6 +326,6 @@ describe("the prompt audit", () => {
     await user.click(within(await row("Shop")).getByRole("button", { name: "Open Shop" }));
     const sheet = await screen.findByTestId("run-sheet");
     for (const name of ["Approve", "Commit and Push", "Continue"]) expect(within(sheet).queryByRole("button", { name })).toBeNull();
-    expect(within(sheet).getByLabelText("Message")).toBeInTheDocument();
+    expect(within(sheet).queryByRole("textbox")).toBeNull();
   });
 });

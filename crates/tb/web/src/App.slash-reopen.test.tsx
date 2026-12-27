@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
@@ -22,6 +22,8 @@ function reply(body: unknown, status = 200) {
 beforeEach(() => {
   fetchMock = vi.fn((input: string, init?: { method?: string }) => {
     const url = new URL(input, "http://127.0.0.1:7777");
+    if (url.pathname === "/api/guess") return reply({ state: "sure", project_id: 3, three: [3], risky: false, votes: 2 });
+    if (url.pathname === "/api/go") return reply({ session: { ...SESSION, dispatch: true, project_id: 3 }, others: [] });
     if (init?.method && init.method !== "GET") return reply({ ok: true });
     switch (url.pathname) {
       case "/api/status":
@@ -30,6 +32,8 @@ beforeEach(() => {
         return reply([SESSION]);
       case "/api/groups":
         return reply([{ id: 1, name: "shop", folders: ["/work/repos/shop"], running: 1, queued: 0, waiting: 0 }]);
+      case "/api/projects":
+        return reply([{ id: 3, name: "Shop", folder: "/work/repos/shop", last_used_at: 1, prompts_this_month: 1 }]);
       case "/api/firstmate":
         return reply({ session: null, updates: [] });
       case "/api/skills":
@@ -46,16 +50,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("S5: after Escape closes the list and the message is sent, a new / opens the list again", async () => {
+it("S5: after Escape closes the list and the words are sent, a new / opens the list again", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByTestId("card-1"));
-  const detail = await screen.findByTestId("detail");
-  const box = within(detail).getByLabelText("Message to the session");
+  await user.click(await screen.findByTestId("tab-home"));
+  const box = screen.getByLabelText("What should an agent do?");
   await user.type(box, "/han");
-  await within(detail).findByRole("listbox", { name: "Skills" });
-  await user.keyboard("{Escape}{Enter}");
+  await screen.findByRole("listbox", { name: "Skills" });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox", { name: "Skills" })).toBeNull();
+  await user.keyboard("{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(box).toHaveValue(""));
   await user.type(box, "/");
-  expect(await within(detail).findByRole("listbox", { name: "Skills" })).toBeInTheDocument();
+  expect(await screen.findByRole("listbox", { name: "Skills" })).toBeInTheDocument();
 });

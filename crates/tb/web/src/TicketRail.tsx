@@ -1,6 +1,44 @@
 import PhaseBar from "./PhaseBar";
-import { Session, formatEta } from "./api";
-import { getWatchingText, getWorkerPhaseText } from "./family";
+import { Session, SessionWorker, formatEta } from "./api";
+import { getFamilyFooter, getWatchingText, getWorkerPhaseText } from "./family";
+import { Glyph } from "./icons";
+import { getTicketLook } from "./runs";
+
+interface TicketPartProps {
+  ticket: Session | SessionWorker;
+  state: string;
+  session: Session | undefined;
+  isShown: boolean;
+  label?: string;
+  testId?: string;
+  onOpen: () => void;
+}
+
+function TicketPart({ ticket, state, session, isShown, label, testId, onOpen }: TicketPartProps) {
+  const etaText = formatEta(session?.eta);
+  return (
+    <button
+      type="button"
+      className="popup-part"
+      title={ticket.title}
+      data-testid={testId}
+      aria-current={isShown ? "true" : undefined}
+      aria-label={label}
+      onClick={onOpen}
+    >
+      <Glyph look={getTicketLook(ticket)} lastStepAt={session?.activity?.at} />
+      <span className="popup-part-text">
+        <b>{ticket.title}</b>
+        <small>
+          {ticket.waiting && <span className="popup-turn">Needs You, </span>}
+          {state}
+          {etaText && `, ${etaText}`}
+        </small>
+      </span>
+      <PhaseBar worker={ticket} />
+    </button>
+  );
+}
 
 interface TicketRailProps {
   lead: Session;
@@ -29,63 +67,48 @@ export default function TicketRail({
   const canResume = isStopClicked || workers.some((worker) => worker.stopped && !worker.paused);
 
   return (
-    <nav className="rail" aria-label="Tickets">
-      <button
-        type="button"
-        className="rail-row"
-        aria-current={isLeadShown ? "true" : undefined}
-        aria-label={isLeadShown ? undefined : `Back to ${lead.title}`}
-        onClick={() => onOpenSession(lead.id)}
-      >
-        <span className="cell-title">{lead.title}</span>
-        <span className="t-footnote subtle">{getWatchingText(lead) ?? "Orchestrator"}</span>
-      </button>
-      {workers.length > 0 && <p className="t-footnote subtle rail-label">Tickets</p>}
-      {workers.map((worker) => {
-        const etaText = formatEta(sessionsById.get(worker.id)?.eta);
-        return (
-          <button
-            key={worker.id}
-            type="button"
-            className="rail-row"
-            data-testid={`worker-${worker.id}`}
-            aria-current={worker.id === shownId ? "true" : undefined}
-            onClick={() => onOpenSession(worker.id)}
-          >
-            <span className="cell-title">{worker.title}</span>
-            <span className="child-state">
-              <PhaseBar worker={worker} />
-              <span className="t-footnote subtle">{getWorkerPhaseText(worker)}</span>
-              {etaText && <span className="t-footnote subtle num">{etaText}</span>}
-              {worker.waiting && (
-                <span className="pill hue-peach">
-                  <span>Needs You</span>
-                </span>
-              )}
-            </span>
-          </button>
-        );
-      })}
+    <nav className="popup-parts" aria-label="Tickets">
+      <h3>Ticket</h3>
+      <TicketPart
+        ticket={lead}
+        state={getWatchingText(lead) ?? "Orchestrator"}
+        session={lead}
+        isShown={isLeadShown}
+        label={isLeadShown ? undefined : `Back to ${lead.title}`}
+        onOpen={() => onOpenSession(lead.id)}
+      />
+      {workers.length > 0 && <h3>Tickets, {getFamilyFooter(workers, sessionsById)}</h3>}
+      {workers.map((worker) => (
+        <TicketPart
+          key={worker.id}
+          ticket={worker}
+          state={getWorkerPhaseText(worker)}
+          session={sessionsById.get(worker.id)}
+          isShown={worker.id === shownId}
+          testId={`worker-${worker.id}`}
+          onOpen={() => onOpenSession(worker.id)}
+        />
+      ))}
       {upNext.length > 0 && (
-        <section aria-label="Up Next">
-          <p className="t-footnote subtle rail-label">Up Next</p>
-          <ul className="rail-next">
+        <section className="popup-next" aria-label="Up Next">
+          <h3>Up Next</h3>
+          <ul>
             {upNext.map((item, index) => (
               <li key={`${index}-${item.title}`}>
                 <span>{item.title}</span>
-                {item.why && <span className="t-footnote subtle">{item.why}</span>}
+                {item.why && <small>{item.why}</small>}
               </li>
             ))}
           </ul>
         </section>
       )}
       {workers.length > 0 && (
-        <div className="rail-foot">
-          <button type="button" className="btn btn-gray btn-sm" disabled={busy} onClick={onStopWorkers}>
+        <div className="popup-parts-foot">
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={onStopWorkers}>
             Stop workers
           </button>
           {canResume && (
-            <button type="button" className="btn btn-gray btn-sm" disabled={busy} onClick={onResumeWorkers}>
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={onResumeWorkers}>
               Resume workers
             </button>
           )}

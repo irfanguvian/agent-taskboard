@@ -22,15 +22,15 @@ export default function LowRamNotice({ lowRam, onLater, onStartAnyway }: LowRamN
   }, []);
 
   return (
-    <div className="low-ram" role="alert" ref={noticeRef}>
-      <span className="t-subheadline">
+    <div className="command-notice" role="alert" ref={noticeRef}>
+      <p>
         RAM is low: {lowRam.free}% free. {lowRam.asleep > 0 && "Your finished runs are asleep already. "}
         {getAppText(lowRam)}
-      </span>
-      <button type="button" className="btn btn-gray btn-sm" onClick={onLater}>
+      </p>
+      <button type="button" className="btn" onClick={onLater}>
         Not Now
       </button>
-      <button type="button" className="btn btn-sm" onClick={onStartAnyway}>
+      <button type="button" className="btn" onClick={onStartAnyway}>
         Start Anyway
       </button>
     </div>

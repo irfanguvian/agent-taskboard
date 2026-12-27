@@ -1,0 +1,48 @@
+.command-area { flex: none; padding-inline: var(--side); border-top: 1px solid var(--line); }
+.command-box > :not(.command) { margin-block: 14px 0; }
+.command { display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px 12px 20px; cursor: text; }
+.command > b { padding-top: 3px; font: 600 16px/24px var(--mono); }
+.command-words { flex: 1; min-width: 0; }
+.command-words textarea {
+  width: 100%; max-height: 168px; margin-top: 3px; padding: 0; border: 0; background: none; font-size: 16px; line-height: 24px;
+  outline: none; resize: none; field-sizing: content;
+}
+.command-words textarea::placeholder { color: var(--fg-subtle); opacity: 1; white-space: nowrap; }
+.command-words .slash-list { position: absolute; bottom: 100%; left: -13px; z-index: 10; width: min(480px, 100%); margin: 0 0 4px; }
+.command .command-where { flex: none; width: auto; max-width: 180px; border-color: transparent; background-color: transparent; color: var(--fg-muted); }
+.command .command-where:hover { background-color: var(--hover); }
+.command .command-where:focus { border-color: var(--fg); }
+.command > .btn { height: max(30px, var(--ctl)); }
+
+.command-state { display: flex; align-items: center; gap: 8px; margin: 0 14px 14px 20px; color: var(--fg-muted); }
+.command-state.err { color: var(--danger); }
+.command-choices, .command-choices > [role="group"] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.command-choices { margin: 0 14px 14px 20px; }
+.command-choices > span { margin-right: 4px; font-weight: 500; }
+:is(.command-choices, .command-launch) .btn { flex: 0 1 auto; min-width: 0; max-width: 220px; }
+.command-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 14px 12px 20px; }
+.command-notice > p { flex: 1 1 260px; font-weight: 600; }
+.command-launch {
+  position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 14px 14px 20px; padding: 8px 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface-raised); overflow: hidden;
+}
+.command-launch-text { min-width: 0; overflow-wrap: anywhere; }
+.command-launch-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--fg); transform-origin: 0 50%; animation: command-launch 4s linear forwards; }
+@keyframes command-launch { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+.command-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 14px 14px 20px; }
+.command-saved-wait { width: min(320px, 100%); height: var(--ctl); }
+.command-button { position: relative; display: inline-flex; align-items: center; max-width: 100%; height: var(--ctl); border: 1px solid var(--line-strong); border-radius: var(--r-sm); }
+.command-button:hover { background: var(--hover); }
+.command-press { height: 100%; padding: 0 10px; border-radius: var(--r-sm); font-weight: 500; }
+.command-press:disabled { opacity: 0.4; }
+.command-press > small { margin-left: 4px; color: var(--fg-subtle); font-size: 12px; font-weight: 400; }
+.command-edit { position: absolute; right: 0; display: grid; place-items: center; width: 26px; height: 100%; border-radius: var(--r-sm); background: var(--hover); opacity: 0; }
+.command-button:is(:hover, :focus-within) > .command-edit { opacity: 1; }
+@media (pointer: coarse) { .command-edit { position: static; flex: none; width: var(--ctl); background: none; opacity: 1; } }
+
+@media (max-width: 640px) {
+  .command { flex-wrap: wrap; }
+  .command-words { flex-basis: calc(100% - 32px); }
+  .command > .command-where { margin-left: auto; }
+}

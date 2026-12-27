@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Terminal as XTerm } from "@xterm/xterm";
+import { ITerminalOptions, Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
@@ -7,6 +7,31 @@ type TerminalProps = { sessionId: number; pane?: undefined } | { pane: string; s
 
 function getTerminalPath({ sessionId, pane }: TerminalProps): string {
   return pane === undefined ? `/api/sessions/${sessionId}/terminal` : `/api/herdr/terminal?pane=${encodeURIComponent(pane)}`;
+}
+
+const LEAST_CONTRAST_ON_LIGHT = 4.5;
+
+function isLight(color: string): boolean {
+  return Number(/\d+/.exec(color)?.[0] ?? 0) > 127;
+}
+
+function getLook(host: HTMLElement): Pick<ITerminalOptions, "theme" | "minimumContrastRatio"> {
+  const { backgroundColor, color } = getComputedStyle(host);
+  return {
+    theme: { background: backgroundColor, foreground: color, cursor: color, cursorAccent: backgroundColor },
+    minimumContrastRatio: isLight(backgroundColor) ? LEAST_CONTRAST_ON_LIGHT : 1,
+  };
+}
+
+function followTheme(change: () => void): () => void {
+  const system = window.matchMedia?.("(prefers-color-scheme: dark)");
+  const chosen = new MutationObserver(change);
+  chosen.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  system?.addEventListener("change", change);
+  return () => {
+    chosen.disconnect();
+    system?.removeEventListener("change", change);
+  };
 }
 
 export default function Terminal(props: TerminalProps) {
@@ -17,12 +42,11 @@ export default function Terminal(props: TerminalProps) {
     const host = hostRef.current;
     if (!host) return;
 
-    const hostStyle = getComputedStyle(host);
     const term = new XTerm({
       cursorBlink: true,
       fontSize: 13,
-      fontFamily: hostStyle.getPropertyValue("--mono"),
-      theme: { background: hostStyle.backgroundColor, foreground: hostStyle.color, cursor: hostStyle.color },
+      fontFamily: getComputedStyle(host).getPropertyValue("--mono"),
+      ...getLook(host),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -33,6 +57,7 @@ export default function Terminal(props: TerminalProps) {
     const encoder = new TextEncoder();
 
     let sentSize = "";
+    let isShown = false;
 
     function isHidden() {
       return host === null || host.clientWidth === 0 || host.clientHeight === 0;
@@ -70,9 +95,12 @@ export default function Terminal(props: TerminalProps) {
     }
 
     function showTerminal() {
-      if (isHidden()) return;
+      const wasShown = isShown;
+      isShown = !isHidden();
+      if (!isShown) return;
       socket ??= connect();
       fitToHost();
+      if (!wasShown) host?.querySelector("textarea")?.focus({ preventScroll: true });
     }
 
     const typed = term.onData((text) => {
@@ -83,12 +111,17 @@ export default function Terminal(props: TerminalProps) {
     });
     const resized = term.onResize(sendSize);
 
+    const stopFollowing = followTheme(() => {
+      term.options = getLook(host);
+    });
+
     const observer = new ResizeObserver(showTerminal);
     observer.observe(host);
     showTerminal();
 
     return () => {
       observer.disconnect();
+      stopFollowing();
       typed.dispose();
       typedBinary.dispose();
       resized.dispose();

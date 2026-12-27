@@ -35,15 +35,15 @@ export default function AuditReport({ sessionId }: { sessionId: number }) {
   }, [sessionId]);
 
   return (
-    <div className="card">
-      <h3 className="t-footnote subtle">The report</h3>
+    <section>
+      <h3>The report</h3>
       {isFailed && <p className="err">Couldn’t load the report. The terminal has it too.</p>}
       {text === null && !isFailed && <p className="subtle">Loading…</p>}
       {text !== null && (
-        <div className="report-text" data-testid="report">
+        <div className="popup-report" data-testid="report">
           {text.split(CODE_BLOCK).map((part, index) => (index % 2 === 1 ? <pre key={index}>{part}</pre> : getBlocks(part, index)))}
         </div>
       )}
-    </div>
+    </section>
   );
 }

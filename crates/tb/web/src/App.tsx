@@ -3,7 +3,6 @@ import Board from "./Board";
 import { PressAnswer } from "./ButtonCards";
 import ButtonSheet from "./ButtonSheet";
 import Detail from "./Detail";
-import GroupsDialog from "./GroupsDialog";
 import History from "./History";
 import Home from "./Home";
 import ModelSheet from "./ModelSheet";
@@ -13,10 +12,9 @@ import Pages from "./Pages";
 import Projects from "./Projects";
 import PromptAudit from "./PromptAudit";
 import RunSheet, { PaneSheet, RunView } from "./RunSheet";
-import ScreenHead from "./ScreenHead";
 import Side, { SCREENS, Screen } from "./Side";
 import Toolbar from "./Toolbar";
-import { Icon } from "./icons";
+import { warmTerminal } from "./WarmTerminal";
 import {
   Audit,
   FirstMateInfo,
@@ -27,6 +25,7 @@ import {
   PageEntry,
   Project,
   Reminder,
+  STEPS,
   Session,
   Status,
   TaskButton,
@@ -35,7 +34,8 @@ import {
   sendRequest,
 } from "./api";
 import { switchToNewBuild } from "./newBuild";
-import { isNeedingYou, isPaneNeedingYou, isRunRunning } from "./runs";
+import { getColumn, getFirstView, isNeedingYou, isPaneNeedingYou, isRunRunning, isTicketRunning } from "./runs";
+import useKeys from "./useKeys";
 import useSendBox from "./useSendBox";
 
 declare global {
@@ -44,7 +44,7 @@ declare global {
   }
 }
 
-type Dialog = "new" | "groups" | "button" | "model" | null;
+type Dialog = "new" | "button" | "model" | null;
 
 const ALL_PARTS = ["board", "mate", "reminders", "herdr", "history", "pages", "projects", "buttons", "audit", "settings"] as const;
 
@@ -65,6 +65,7 @@ const PARTS_BY_TOPIC = new Map<string, readonly Part[]>([
 
 const EVENT_WAIT_MS = 100;
 const TOAST_MS = 2200;
+const APP_NAME = "agent-taskboard";
 
 function hasProjectList(screen: Screen): boolean {
   return screen === "home" || screen === "projects";
@@ -78,12 +79,13 @@ function getScreenOfAddress(): Screen {
   return SCREENS.find((screen) => `#${screen}` === location.hash) ?? "home";
 }
 
-function getDocumentTitle(waiting: number): string {
-  return waiting > 0 ? `(${waiting}) Taskboard` : "Taskboard";
+function getDocumentTitle(needsCount: number): string {
+  return needsCount > 0 ? `(${needsCount}) ${APP_NAME}` : APP_NAME;
 }
 
-function getProjectIds(work: { project_id?: number | null }[]): Set<number | null | undefined> {
-  return new Set(work.map((one) => one.project_id));
+function isOnBoard(work: Session | HerdrPane): boolean {
+  const column = getColumn(work);
+  return STEPS.some((step) => step === column);
 }
 
 export default function App() {
@@ -117,7 +119,6 @@ export default function App() {
 
   const isMounted = useRef(true);
   const latestLoads = useRef(new Map<Part, number>());
-  const mainRef = useRef<HTMLElement>(null);
   const shown = useRef({ screen, openedSessionId: openedSession?.id ?? null });
   shown.current = { screen, openedSessionId: openedSession?.id ?? null };
   const box = useSendBox({ projects, sessions, onChanged: refresh, onToast: showToast });
@@ -284,6 +285,7 @@ export default function App() {
   useEffect(() => {
     isMounted.current = true;
     refresh();
+    warmTerminal();
     return () => {
       isMounted.current = false;
     };
@@ -327,10 +329,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.title = getDocumentTitle(status?.waiting ?? 0);
-  }, [status?.waiting]);
-
-  useEffect(() => {
     if (toast === null) return;
     const timer = setTimeout(() => setToast(null), TOAST_MS);
     return () => clearTimeout(timer);
@@ -343,20 +341,29 @@ export default function App() {
   function selectScreen(nextScreen: Screen) {
     history.replaceState(null, "", `#${nextScreen}`);
     setScreen(nextScreen);
-    if (mainRef.current) mainRef.current.scrollTop = 0;
     if (hasProjectList(nextScreen) && !hasProjectList(screen)) loadProjects();
   }
 
-  function runInProject(projectId: number) {
+  function goToCommand() {
     selectScreen("home");
-    box.pickProject(projectId);
     box.askFocus();
   }
 
-  function openSession(session: Session | null, view: RunView = "terminal") {
+  function runInProject(projectId: number) {
+    box.pickProject(projectId);
+    goToCommand();
+  }
+
+  function openSession(session: Session | null, view?: RunView) {
     latestOpen.current += 1;
-    setOpenedView(session?.run_state === "not_started" ? "overview" : view);
+    if (session !== null) setOpenedView(view ?? getFirstView(session));
     setOpenedSession(session);
+    if (session !== null) setOpenedPane(null);
+  }
+
+  function openPane(pane: HerdrPane) {
+    openSession(null);
+    setOpenedPane(pane);
   }
 
   function editButton(button: TaskButton | null) {
@@ -412,6 +419,7 @@ export default function App() {
   }
 
   const tickets = sessions.filter((session) => !session.dispatch);
+  const runs = sessions.filter((session) => session.dispatch);
   const needs = sessions
     .filter(isNeedingYou)
     .sort((first, second) => (first.waiting_since ?? Infinity) - (second.waiting_since ?? Infinity) || first.id - second.id);
@@ -422,15 +430,38 @@ export default function App() {
   const shownSession =
     openedSession === null ? null : (sessions.find((session) => session.id === openedSession.id) ?? openedSession);
   const isLoaded = status !== null;
+  const hasSheet = shownSession !== null || openedPane !== null || dialog !== null;
   const needingPanes = herdrPanes.filter(isPaneNeedingYou);
   const needingWork = [...needs, ...needingPanes];
-  const runningWork = [...sessions.filter(isRunRunning), ...herdrPanes.filter((pane) => pane.state === "working")];
+  const runningWork = [...sessions.filter(isRunRunning), ...visibleSessions.filter(isTicketRunning), ...herdrPanes.filter((pane) => pane.state === "working")];
   const reports = audit?.places.filter((place) => place.result === "needs_yes").length ?? 0;
   const allNeeds = needingWork.length + (reports > 0 ? 1 : 0);
   const needsCount = isLoaded ? allNeeds : null;
+  const boardCount = [...visibleSessions, ...runs, ...herdrPanes].filter(isOnBoard).length;
+
+  function openNextNeed() {
+    if (dialog !== null) return;
+    if (needingWork.length === 0) {
+      if (reports > 0) selectScreen("audit");
+      else showToast("No agent needs you");
+      return;
+    }
+    const at = needingWork.findIndex((work) => ("pane" in work ? work.pane === openedPane?.pane : work.id === openedSession?.id));
+    const next = needingWork[(at + 1) % needingWork.length];
+    if ("pane" in next) openPane(next);
+    else openSession(next);
+  }
+
+  useKeys({
+    n: openNextNeed,
+    b: () => !hasSheet && selectScreen("board"),
+    "/": () => !hasSheet && goToCommand(),
+  });
 
   useEffect(() => {
-    if (needsCount !== null) window.webkit?.messageHandlers?.badge?.postMessage(needsCount);
+    if (needsCount === null) return;
+    document.title = getDocumentTitle(needsCount);
+    window.webkit?.messageHandlers?.badge?.postMessage(needsCount);
   }, [needsCount]);
 
   return (
@@ -440,16 +471,18 @@ export default function App() {
         status={status}
         projects={projects}
         needsCount={allNeeds}
-        needingProjectIds={getProjectIds(needingWork)}
-        runningProjectIds={getProjectIds(runningWork)}
+        boardCount={boardCount}
+        needs={needingWork}
+        runs={runningWork}
         settings={settings}
+        onOpenNextNeed={openNextNeed}
         onSelectScreen={selectScreen}
         onSelectProject={runInProject}
         onEditModel={() => setDialog("model")}
       />
 
-      <main className="main" ref={mainRef}>
-        {screen === "board" && <Toolbar status={status} onEditGroups={() => setDialog("groups")} onNew={() => setDialog("new")} />}
+      <main className="main" data-full={screen === "board" || screen === "pages"}>
+        {screen === "board" && <Toolbar status={status} onNew={() => setDialog("new")} />}
         {loadFailure !== null && (
           <p className="err load-failure" role="alert">
             {loadFailure}
@@ -458,9 +491,10 @@ export default function App() {
         {screen === "home" && (
           <Home
             box={box}
-            hasSheet={shownSession !== null || openedPane !== null || dialog !== null}
-            isLoaded={isLoaded}
+            hasSheet={hasSheet}
+            status={status}
             sessions={sessions}
+            tickets={visibleSessions}
             needs={needs}
             panes={herdrPanes}
             reports={reports}
@@ -475,41 +509,40 @@ export default function App() {
             onEditButton={editButton}
             onNewButton={() => editButton(null)}
             onOpenRun={openSession}
-            onOpenPane={setOpenedPane}
+            onOpenPane={openPane}
             onOpenSession={openSessionById}
             onChanged={refresh}
             onToast={showToast}
           />
         )}
         {screen === "board" && (
-          <div className="page">
+          <div className="scroll">
             {waitingSessions.length > 0 && (
               <NeedsYou sessions={waitingSessions} groupNames={groupNames} onOpenSession={openSessionById} />
             )}
             <Board
               sessions={visibleSessions}
+              runs={runs}
+              panes={herdrPanes}
+              projects={projects}
               groups={groups}
               jobs={jobs}
               status={status}
               queuePositions={getQueuePositions(tickets)}
               sessionsById={sessionsById}
               onSelect={openCard}
+              onOpenRun={openSession}
+              onOpenPane={openPane}
               onOpenSession={openSessionById}
               onResume={resumePausedSession}
             />
           </div>
         )}
         {screen === "pages" && (
-          <div className="page">
-            <ScreenHead title="Pages" />
-            <Pages pages={pages} failure={pagesFailure} onOpenSession={openSessionById} />
-          </div>
+          <Pages pages={pages} failure={pagesFailure} onOpenSession={openSessionById} onChanged={refresh} />
         )}
         {screen === "history" && (
-          <div className="page">
-            <ScreenHead title="History" />
-            <History sessions={historySessions} groups={groups} onOpen={openSession} onChanged={refresh} />
-          </div>
+          <History sessions={historySessions} groups={groups} onOpen={openSession} onChanged={refresh} />
         )}
         {screen === "projects" && (
           <Projects
@@ -556,12 +589,9 @@ export default function App() {
           onClose={() => openSession(null)}
         />
       )}
-      {openedPane !== null && <PaneSheet pane={openedPane} onChanged={refresh} onToast={showToast} onClose={() => setOpenedPane(null)} />}
+      {openedPane !== null && <PaneSheet pane={openedPane} onChanged={refresh} onClose={() => setOpenedPane(null)} />}
       {dialog === "new" && (
         <NewSheet onClose={() => setDialog(null)} onCreated={handleCreated} />
-      )}
-      {dialog === "groups" && (
-        <GroupsDialog groups={groups} onChanged={refresh} onGone={refresh} onClose={() => setDialog(null)} />
       )}
       {dialog === "button" && (
         <ButtonSheet
@@ -577,8 +607,7 @@ export default function App() {
         <ModelSheet settings={settings} onChanged={refresh} onToast={showToast} onClose={() => setDialog(null)} />
       )}
       {toast !== null && (
-        <div className="toast-cap" role="status">
-          <Icon name="check" />
+        <div className="toast" role="status">
           {toast.text}
         </div>
       )}

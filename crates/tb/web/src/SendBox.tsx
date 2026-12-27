@@ -11,32 +11,33 @@ function getPressedDigit(event: globalThis.KeyboardEvent): number | null {
   return digit === undefined ? null : Number(digit);
 }
 
-interface TargetRowProps {
+interface TargetProps {
   box: SendBoxState;
   projects: Project[] | null;
 }
 
-function ProjectSelect({ box, projects }: TargetRowProps) {
+function ProjectSelect({ box, projects }: TargetProps) {
   const { target, pickProject } = box;
+  const isUnknown = target.state === "empty" || target.state === "checking";
   return (
-    <span className="target" data-set={target.state === "sure"}>
-      <select
-        aria-label="Project"
-        value={target.projectId ?? ""}
-        onChange={(event) => event.target.value !== "" && pickProject(Number(event.target.value))}
-      >
-        <option value="">{target.state === "empty" ? "Find It for Me" : "Another Project"}</option>
-        {(projects ?? []).map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.name}
-          </option>
-        ))}
-      </select>
-    </span>
+    <select
+      className="input command-where"
+      aria-label="Project"
+      title="Runs in"
+      value={(isUnknown ? null : target.projectId) ?? ""}
+      onChange={(event) => event.target.value !== "" && pickProject(Number(event.target.value))}
+    >
+      <option value="">{isUnknown ? "Find It for Me" : "Another Project"}</option>
+      {(projects ?? []).map((project) => (
+        <option key={project.id} value={project.id}>
+          {project.name}
+        </option>
+      ))}
+    </select>
   );
 }
 
-function Choices({ box, projects }: TargetRowProps) {
+function Choices({ box, projects }: TargetProps) {
   const { target, chooseProject } = box;
 
   function chooseByKey(event: KeyboardEvent) {
@@ -48,15 +49,12 @@ function Choices({ box, projects }: TargetRowProps) {
   }
 
   return (
-    <div className="ask">
-      <div className="ask-top">
-        <span className="t-subheadline muted">{target.isRisky ? "This can touch something live. Where?" : "Where should this run?"}</span>
-        <ProjectSelect box={box} projects={projects} />
-      </div>
-      <div className="picks" role="group" aria-label="Likely projects" onKeyDown={chooseByKey}>
+    <div className="command-choices">
+      <span>{target.isRisky ? "This can touch something live. Where?" : "Where should this run?"}</span>
+      <div role="group" aria-label="Likely projects" onKeyDown={chooseByKey}>
         {target.three.map((projectId, index) => (
-          <button key={projectId} type="button" className="btn btn-tinted btn-sm" data-choice onClick={() => chooseProject(projectId)}>
-            <span>{getProjectName(projects, projectId, "")}</span>
+          <button key={projectId} type="button" className="btn" data-choice onClick={() => chooseProject(projectId)}>
+            <span className="cut">{getProjectName(projects, projectId, "")}</span>
             <kbd>{index + 1}</kbd>
           </button>
         ))}
@@ -65,40 +63,26 @@ function Choices({ box, projects }: TargetRowProps) {
   );
 }
 
-function TargetRow({ box, projects }: TargetRowProps) {
-  const { target, failure, isBusy, run } = box;
-  if (target.state === "unsure" && failure === null) return <Choices box={box} projects={projects} />;
-  const isChecking = target.state === "checking";
-  return (
-    <div className="target-row">
-      {failure !== null && (
-        <p className="err" role="alert">
-          {failure}
-        </p>
-      )}
-      <div className="send-row">
-        {isChecking ? (
-          <>
-            <span className="spin" />
-            <span className="t-subheadline muted">Finding the project…</span>
-          </>
-        ) : (
-          <>
-            <span className="t-subheadline muted">Runs in</span>
-            <ProjectSelect box={box} projects={projects} />
-            {target.isPicked && <span className="t-footnote subtle">You picked it</span>}
-            {target.state === "sure" && target.isAgreed && <span className="t-footnote subtle">Both votes agree</span>}
-          </>
-        )}
-        <div className="send-end">
-          <kbd>⌘↵</kbd>
-          <button type="button" className="btn" disabled={isBusy} onClick={run}>
-            Run
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+function TargetState({ box, projects }: TargetProps) {
+  const { target, failure } = box;
+  if (failure !== null) {
+    return (
+      <p className="err command-state" role="alert">
+        {failure}
+      </p>
+    );
+  }
+  if (target.state === "unsure") return <Choices box={box} projects={projects} />;
+  if (target.state === "checking") {
+    return (
+      <p className="command-state">
+        <span className="spin" />
+        <span>Finding the project…</span>
+      </p>
+    );
+  }
+  if (target.isPicked) return <p className="command-state">You picked it</p>;
+  return target.state === "sure" && target.isAgreed ? <p className="command-state">Both votes agree</p> : null;
 }
 
 interface SendBoxProps {
@@ -111,7 +95,7 @@ interface SendBoxProps {
 export default function SendBox({ box, projects, sessions, hasSheet }: SendBoxProps) {
   const { draft, target, launch, lowRamStop, focusRequest, clearFocusRequest } = box;
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const targetRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
   const folder = projects?.find((project) => project.id === target.projectId)?.folder ?? "";
 
   function takeCursor() {
@@ -122,8 +106,8 @@ export default function SendBox({ box, projects, sessions, hasSheet }: SendBoxPr
 
   useEffect(() => {
     if (focusRequest === null) return;
-    const row = targetRef.current;
-    const choice = row?.querySelector<HTMLElement>("[data-choice]") ?? row?.querySelector("select");
+    const area = areaRef.current;
+    const choice = area?.querySelector<HTMLElement>("[data-choice]") ?? area?.querySelector("select");
     if (!hasSheet) (focusRequest.place === "choice" ? choice : fieldRef.current)?.focus();
     clearFocusRequest();
   }, [focusRequest]);
@@ -160,41 +144,45 @@ export default function SendBox({ box, projects, sessions, hasSheet }: SendBoxPr
   }
 
   function focusField(event: MouseEvent) {
-    if (event.target === event.currentTarget || event.target === targetRef.current) fieldRef.current?.focus();
+    if (event.target === event.currentTarget) fieldRef.current?.focus();
   }
 
   return (
-    <div className="send" onClick={focusField}>
-      <div onKeyDown={runByKey}>
-        <SlashField
-          inputRef={fieldRef}
-          isMultiline
-          rows={2}
-          className="send-text"
-          ariaLabel="What should I run?"
-          placeholder="What should I run?"
-          repo={folder}
-          value={draft}
-          onValueChange={box.changeDraft}
+    <div ref={areaRef} className="command-box">
+      {launch !== null ? (
+        <LaunchStrip
+          launch={launch}
+          projects={projects}
+          hasOtherRun={sessions.some(
+            (session) => isRunRunning(session) && session.id !== launch.session.id && session.project_id === launch.session.project_id,
+          )}
+          isBusy={box.isBusy}
+          onChange={box.changeLaunch}
+          onStop={box.stopLaunch}
         />
-      </div>
-      <div className="send-target" ref={targetRef}>
-        {launch !== null ? (
-          <LaunchStrip
-            launch={launch}
-            projects={projects}
-            hasOtherRun={sessions.some(
-              (session) => isRunRunning(session) && session.id !== launch.session.id && session.project_id === launch.session.project_id,
-            )}
-            isBusy={box.isBusy}
-            onChange={box.changeLaunch}
-            onStop={box.stopLaunch}
+      ) : lowRamStop !== null ? (
+        <LowRamNotice lowRam={lowRamStop.lowRam} onLater={box.clearStop} onStartAnyway={box.startAnyway} />
+      ) : (
+        <TargetState box={box} projects={projects} />
+      )}
+      <div className="command" onClick={focusField}>
+        <b aria-hidden="true">❯</b>
+        <div className="command-words" onKeyDown={runByKey}>
+          <SlashField
+            inputRef={fieldRef}
+            isMultiline
+            rows={1}
+            ariaLabel="What should an agent do?"
+            placeholder="What should an agent do?"
+            repo={folder}
+            value={draft}
+            onValueChange={box.changeDraft}
           />
-        ) : lowRamStop !== null ? (
-          <LowRamNotice lowRam={lowRamStop.lowRam} onLater={box.clearStop} onStartAnyway={box.startAnyway} />
-        ) : (
-          <TargetRow box={box} projects={projects} />
-        )}
+        </div>
+        <ProjectSelect box={box} projects={projects} />
+        <button type="button" className={draft.trim() === "" ? "btn" : "btn btn-primary"} aria-keyshortcuts="Meta+Enter" disabled={box.isBusy} onClick={box.run}>
+          Run<kbd aria-hidden="true">⌘↵</kbd>
+        </button>
       </div>
     </div>
   );

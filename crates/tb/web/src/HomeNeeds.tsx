@@ -1,14 +1,18 @@
 import { FormEvent, useState } from "react";
-import { NeedButton, NeedTicket } from "./NeedsYou";
-import { HerdrPane, Project, Session, formatRunTime, sendRequest } from "./api";
-import { getPaneTitle, getProjectName, getRunProject } from "./runs";
+import AgentRow, { AgentGroup, useRowRequest } from "./AgentRow";
+import { NeedButton, getNeedText } from "./NeedsYou";
+import { HerdrPane, Project, Session, sendRequest } from "./api";
+import { Look } from "./icons";
+import { getPaneLook, getPaneTitle, getProjectName, getRunLook, getRunProject } from "./runs";
 
 interface NeedAnswerProps {
   testId: string;
+  look: Look;
   title: string;
   question: string | null | undefined;
   quick: string[];
-  place: string;
+  project: string;
+  ramMb: number | null | undefined;
   waitingSince: number | null | undefined;
   onAnswer: (text: string) => Promise<string | null>;
   onStartAgain?: () => Promise<string | null>;
@@ -17,22 +21,9 @@ interface NeedAnswerProps {
   onToast: (text: string) => void;
 }
 
-function NeedAnswer({ testId, title, question, quick, place, waitingSince, onAnswer, onStartAgain, onOpen, onChanged, onToast }: NeedAnswerProps) {
+function NeedAnswer({ testId, look, title, question, quick, project, ramMb, waitingSince, onAnswer, onStartAgain, onOpen, onChanged, onToast }: NeedAnswerProps) {
   const [answer, setAnswer] = useState("");
-  const [isBusy, setIsBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const since = waitingSince == null ? null : formatRunTime(Date.now() / 1000 - waitingSince);
-
-  async function runRequest(request: () => Promise<string | null>, toast: string): Promise<boolean> {
-    setIsBusy(true);
-    const error = await request();
-    setIsBusy(false);
-    setFailure(error);
-    if (error !== null) return false;
-    onToast(toast);
-    onChanged();
-    return true;
-  }
+  const { isBusy, failure, runRequest } = useRowRequest({ onChanged, onToast });
 
   async function sendAnswer(event: FormEvent) {
     event.preventDefault();
@@ -42,79 +33,47 @@ function NeedAnswer({ testId, title, question, quick, place, waitingSince, onAns
     if (isSent) setAnswer((current) => (current === answer ? "" : current));
   }
 
-  return (
-    <div className="need" data-testid={testId}>
-      <div className="need-text">
-        <span className="cell-title">{title}</span>
-        <span className="cell-sub">{question ?? "It waits for your answer."}</span>
-      </div>
-      <span className="t-footnote need-since">{[place, since].filter(Boolean).join(" · ")}</span>
-      <form onSubmit={sendAnswer}>
-        {onStartAgain ? (
-          <button type="button" className="btn btn-gray btn-sm" disabled={isBusy} onClick={() => runRequest(onStartAgain, "Starts Again")}>
-            Start Again
-          </button>
-        ) : (
-          <>
-            {quick.map((text) => (
-              <button
-                key={text}
-                type="button"
-                className="btn btn-gray btn-sm"
-                disabled={isBusy}
-                onClick={() => runRequest(() => onAnswer(text), "Answer Sent")}
-              >
-                {text}
-              </button>
-            ))}
-            <input
-              className="input"
-              aria-label={`Answer ${title}`}
-              placeholder={quick.length > 0 ? "Or write your answer" : "Your answer"}
-              value={answer}
-              onChange={(event) => setAnswer(event.target.value)}
-            />
-            <button type="submit" className="btn btn-gray btn-sm">
-              Send
-            </button>
-          </>
-        )}
-        <button type="button" className="btn btn-plain btn-sm" aria-label={`Open ${title}`} onClick={onOpen}>
-          Open
+  const actions = onStartAgain ? (
+    <button type="button" className="btn" disabled={isBusy} onClick={() => runRequest(onStartAgain, "Starts Again")}>
+      Start Again
+    </button>
+  ) : (
+    <form className="agent-answer" onSubmit={sendAnswer}>
+      {quick.map((text) => (
+        <button key={text} type="button" className="btn" title={text} disabled={isBusy} onClick={() => runRequest(() => onAnswer(text), "Answer Sent")}>
+          <span className="cut">{text}</span>
         </button>
-      </form>
-      {failure !== null && (
-        <p className="err" role="alert">
-          {failure}
-        </p>
-      )}
-    </div>
+      ))}
+      <input
+        className="input"
+        aria-label={`Answer ${title}`}
+        placeholder={quick.length > 0 ? "Or write your answer" : "Your answer"}
+        enterKeyHint="send"
+        value={answer}
+        onChange={(event) => setAnswer(event.target.value)}
+      />
+    </form>
   );
-}
 
-interface AuditNeedProps {
-  reports: number;
-  onOpen: () => void;
-}
-
-function AuditNeed({ reports, onOpen }: AuditNeedProps) {
   return (
-    <div className="need" data-testid="audit-need">
-      <div className="need-text">
-        <span className="cell-title">Prompt Audit</span>
-        <span className="cell-sub">
-          {reports === 1 ? "1 place has changes that wait for your yes." : `${reports} places have changes that wait for your yes.`}
-        </span>
-      </div>
-      <button type="button" className="btn btn-gray btn-sm" aria-label="Open Prompt Audit" onClick={onOpen}>
-        Open
-      </button>
-    </div>
+    <AgentRow
+      testId={testId}
+      look={look}
+      title={title}
+      text={question ?? "It waits for your answer."}
+      isAsking
+      actions={actions}
+      project={project}
+      ramMb={ramMb}
+      since={waitingSince}
+      failure={failure}
+      onOpen={onOpen}
+    />
   );
 }
 
 interface HomeNeedsProps {
-  needs: Session[] | null;
+  needs: Session[];
   panes: HerdrPane[];
   reports: number;
   projects: Project[] | null;
@@ -140,63 +99,80 @@ export default function HomeNeeds({
   onChanged,
   onToast,
 }: HomeNeedsProps) {
-  const count = (needs?.length ?? 0) + panes.length + (reports > 0 ? 1 : 0);
   return (
-    <section className="home-part is-needs" aria-label="Needs You">
-      <div className="part-head">
-        <h2 className="t-headline">Needs You</h2>
-        {needs !== null && <span className="t-footnote subtle num">{count}</span>}
-      </div>
-      {needs === null && <div className="skel part-skel" />}
-      {needs !== null && count === 0 && (
-        <div className="card card-flush">
-          <p className="part-empty">Nobody waits for you.</p>
-        </div>
+    <AgentGroup
+      name="Needs You"
+      count={needs.length + panes.length + (reports > 0 ? 1 : 0)}
+      empty={<p className="agent-quiet">Nobody waits for you.</p>}
+    >
+      {needs.map((session) =>
+        session.dispatch ? (
+          <NeedAnswer
+            key={session.id}
+            testId={`run-${session.id}`}
+            look={getRunLook(session)}
+            title={session.title}
+            question={session.question}
+            quick={session.quick ?? []}
+            project={getRunProject(projects, session)}
+            ramMb={session.ram_mb}
+            waitingSince={session.waiting_since}
+            onAnswer={(text) => sendRequest(`/api/sessions/${session.id}/send`, "POST", { text })}
+            onStartAgain={session.run_state === "not_started" ? () => sendRequest(`/api/sessions/${session.id}/retry`, "POST") : undefined}
+            onOpen={() => onOpenRun(session)}
+            onChanged={onChanged}
+            onToast={onToast}
+          />
+        ) : (
+          <AgentRow
+            key={session.id}
+            testId={`need-${session.id}`}
+            look="needs"
+            title={session.title}
+            text={getNeedText(session)}
+            isAsking
+            actions={<NeedButton session={session} fallbackLabel="Open" onFallback={() => onOpenSession(session.id)} />}
+            project={session.parent?.title ?? groupNames.get(session.group_id)}
+            ramMb={session.ram_mb}
+            since={session.waiting_since}
+            onOpen={() => onOpenSession(session.id)}
+          />
+        ),
       )}
-      {needs !== null && count > 0 && (
-        <div className="needs">
-          {needs.map((session) =>
-            session.dispatch ? (
-              <NeedAnswer
-                key={session.id}
-                testId={`run-${session.id}`}
-                title={session.title}
-                question={session.question}
-                quick={session.quick ?? []}
-                place={getRunProject(projects, session)}
-                waitingSince={session.waiting_since}
-                onAnswer={(text) => sendRequest(`/api/sessions/${session.id}/send`, "POST", { text })}
-                onStartAgain={
-                  session.run_state === "not_started" ? () => sendRequest(`/api/sessions/${session.id}/retry`, "POST") : undefined
-                }
-                onOpen={() => onOpenRun(session)}
-                onChanged={onChanged}
-                onToast={onToast}
-              />
-            ) : (
-              <NeedTicket key={session.id} session={session} place={session.parent?.title ?? groupNames.get(session.group_id)}>
-                <NeedButton session={session} fallbackLabel="Open" onFallback={() => onOpenSession(session.id)} />
-              </NeedTicket>
-            ),
-          )}
-          {panes.map((pane) => (
-            <NeedAnswer
-              key={pane.pane}
-              testId={`pane-${pane.pane}`}
-              title={getPaneTitle(pane)}
-              question={pane.question}
-              quick={pane.quick ?? []}
-              place={getProjectName(projects, pane.project_id, pane.cwd)}
-              waitingSince={pane.waiting_since}
-              onAnswer={(text) => sendRequest("/api/herdr/send", "POST", { pane: pane.pane, text })}
-              onOpen={() => onOpenPane(pane)}
-              onChanged={onChanged}
-              onToast={onToast}
-            />
-          ))}
-          {reports > 0 && <AuditNeed reports={reports} onOpen={onOpenAudit} />}
-        </div>
+      {panes.map((pane) => (
+        <NeedAnswer
+          key={pane.pane}
+          testId={`pane-${pane.pane}`}
+          look={getPaneLook(pane)}
+          title={getPaneTitle(pane)}
+          question={pane.question}
+          quick={pane.quick ?? []}
+          project={getProjectName(projects, pane.project_id, pane.cwd)}
+          ramMb={pane.ram_mb}
+          waitingSince={pane.waiting_since}
+          onAnswer={(text) => sendRequest("/api/herdr/send", "POST", { pane: pane.pane, text })}
+          onOpen={() => onOpenPane(pane)}
+          onChanged={onChanged}
+          onToast={onToast}
+        />
+      ))}
+      {reports > 0 && (
+        <AgentRow
+          testId="audit-need"
+          look="needs"
+          title="Prompt Audit"
+          text={reports === 1 ? "1 place has changes that wait for your yes." : `${reports} places have changes that wait for your yes.`}
+          isAsking
+          actions={
+            <button type="button" className="btn" onClick={onOpenAudit}>
+              Read Report
+            </button>
+          }
+          project="Every project"
+          hasDialog={false}
+          onOpen={onOpenAudit}
+        />
       )}
-    </section>
+    </AgentGroup>
   );
 }

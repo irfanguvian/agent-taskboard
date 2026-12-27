@@ -6,7 +6,6 @@ interface SlashFieldProps {
   onValueChange: (value: string) => void;
   repo: string;
   isMultiline?: boolean;
-  opensUp?: boolean;
   id?: string;
   className?: string;
   ariaLabel?: string;
@@ -47,7 +46,6 @@ export default function SlashField({
   onValueChange,
   repo,
   isMultiline = false,
-  opensUp = false,
   id,
   className,
   ariaLabel,
@@ -149,21 +147,21 @@ export default function SlashField({
     <div className="slash-field">
       {isMultiline ? <textarea rows={rows} {...fieldProps} /> : <input {...fieldProps} />}
       {isOpen && (
-        <ul id={listId} className={`popmenu slash-list${opensUp ? " slash-list-up" : ""}`} role="listbox" aria-label="Skills">
+        <ul id={listId} className="menu slash-list" role="listbox" aria-label="Skills">
           {matches.map((skill, index) => (
             <li
               key={skill.name}
               id={`${listId}-${index}`}
               role="option"
               aria-selected={skill === activeSkill}
-              className="popmenu-item slash-option"
+              className="menu-item slash-option"
               onMouseDown={(event) => {
                 event.preventDefault();
                 insertSkill(skill);
               }}
             >
               <span data-skill-name>/{skill.name}</span>
-              <span className="trail slash-description">{skill.description}</span>
+              <span className="slash-description">{skill.description}</span>
             </li>
           ))}
         </ul>

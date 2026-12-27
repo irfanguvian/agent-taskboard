@@ -225,7 +225,7 @@ async function emit(topic: string) {
 }
 
 const bodiesOf = (path: string) => sent.filter((request) => request.path === path).map((request) => request.body);
-const box = () => screen.getByLabelText<HTMLTextAreaElement>("What should I run?");
+const box = () => screen.getByLabelText<HTMLTextAreaElement>("What should an agent do?");
 const project = () => screen.getByLabelText<HTMLSelectElement>("Project");
 const region = (name: string) => screen.findByRole("region", { name });
 
@@ -246,9 +246,9 @@ async function sendWords(user: ReturnType<typeof userEvent.setup>, words: string
 describe("the first screen", () => {
   it("H1: opens on Home with the left side, without Ask bubble, Reminders tab and group chips", async () => {
     await openHome();
-    expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
     const views = screen.getByRole("tablist", { name: "View" });
-    for (const name of ["Home", "Board", "Pages", "History", "Prompt Audit"]) {
+    for (const name of ["Agents", "Board", "Pages", "History", "Prompt Audit"]) {
       expect(await within(views).findByRole("tab", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
     }
     expect(screen.getByTestId("tab-home")).toHaveAttribute("aria-selected", "true");
@@ -259,13 +259,13 @@ describe("the first screen", () => {
     expect(screen.queryByTestId("group-all")).toBeNull();
   });
 
-  it("H16: a run is on Home and never in the Board columns", async () => {
-    sessions = [run(1, "Fix the search")];
+  it("H16: a run is on the first screen and one time on the Board, in the column of its step", async () => {
+    sessions = [run(1, "Fix the search", { step: "reviewing" })];
     const user = await openHome();
     expect(within(await region("Running")).getByTestId("run-1")).toHaveTextContent("Fix the search");
     await user.click(screen.getByTestId("tab-board"));
-    await screen.findByTestId("board");
-    expect(screen.queryByText("Fix the search")).toBeNull();
+    expect(await within(await screen.findByTestId("column-reviewing")).findByText("Fix the search")).toBeInTheDocument();
+    expect(screen.getAllByText("Fix the search")).toHaveLength(1);
   });
 });
 
@@ -547,9 +547,9 @@ describe("buttons, answers and results", () => {
     expect(within(sheet).queryByLabelText("Move to another project")).toBeNull();
     await user.click(within(sheet).getByRole("button", { name: "Open in herdr" }));
     await waitFor(() => expect(bodiesOf("/api/herdr/focus")).toEqual([{ pane: "w9:p1" }]));
-    await user.type(within(sheet).getByLabelText("Message"), "go on");
-    await user.click(within(sheet).getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(bodiesOf("/api/herdr/send")).toEqual([{ pane: "w9:p1", text: "go on" }]));
+    expect(within(sheet).getByTestId("terminal")).toBeVisible();
+    expect(within(sheet).queryByRole("textbox")).toBeNull();
+    expect(within(sheet).queryByRole("button", { name: "Send" })).toBeNull();
   });
 
   it("H19: a run opens with its terminal, and can be moved, stopped and opened in herdr", async () => {
@@ -614,13 +614,13 @@ describe("RAM, your own herdr sessions and the model", () => {
     ]);
     await user.click(within(own).getByRole("button", { name: "Open Fix the login" }));
     const sheet = within(await screen.findByRole("dialog"));
-    expect(sheet.getByRole("button", { name: "Red" })).toBeInTheDocument();
-    expect(sheet.queryByRole("button", { name: "Commit and Push" })).toBeNull();
-    await user.click(sheet.getByRole("button", { name: "Blue" }));
-    expect(bodiesOf("/api/herdr/send")).toHaveLength(3);
+    expect(sheet.getByTestId("terminal")).toBeVisible();
     panes = [ownSession({ state: "working" })];
     await emit("herdr");
-    expect(await sheet.findByRole("button", { name: "Commit and Push" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText("Answer Fix the login")).toBeNull());
+    expect(sheet.getByTestId("terminal")).toHaveTextContent("terminal w9:p1");
+    for (const name of ["Red", "Blue", "Commit and Push"]) expect(sheet.queryByRole("button", { name })).toBeNull();
+    expect(bodiesOf("/api/herdr/send")).toHaveLength(2);
   });
 
   it("H23: his finished session is in Ready to Read until he read it, then its last line stays in Running", async () => {

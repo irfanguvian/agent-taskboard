@@ -1,7 +1,7 @@
-import { ReactNode } from "react";
 import { WAITING_ON } from "./Board";
 import { Session, formatRunTime } from "./api";
 import { getNeedAction } from "./family";
+import { Glyph } from "./icons";
 
 export function getNeedText(session: Session): string {
   const action = getNeedAction(session);
@@ -12,52 +12,23 @@ export function getNeedText(session: Session): string {
 interface NeedButtonProps {
   session: Session;
   fallbackLabel: string;
-  onFallback: () => void;
+  onFallback?: () => void;
 }
 
 export function NeedButton({ session, fallbackLabel, onFallback }: NeedButtonProps) {
   const action = getNeedAction(session);
   if (action) {
     return (
-      <a className="btn btn-sm" href={action.href} target="_blank" rel="noopener noreferrer">
+      <a className="btn" href={action.href} target="_blank" rel="noopener noreferrer">
         {action.label}
       </a>
     );
   }
+  if (!onFallback) return null;
   return (
-    <button type="button" className="btn btn-sm" onClick={onFallback}>
+    <button type="button" className="btn" onClick={onFallback}>
       {fallbackLabel}
     </button>
-  );
-}
-
-interface NeedTicketProps {
-  session: Session;
-  place: string | undefined;
-  hasPill?: boolean;
-  children: ReactNode;
-}
-
-export function NeedTicket({ session, place, hasPill = false, children }: NeedTicketProps) {
-  return (
-    <div className="need" data-testid={`need-${session.id}`}>
-      {hasPill && (
-        <span className="pill hue-peach">
-          <span>Needs You</span>
-        </span>
-      )}
-      <div className="need-text">
-        <span className="cell-title">{session.title}</span>
-        <span className="cell-sub">
-          {getNeedText(session)}
-          {place ? ` · ${place}` : ""}
-        </span>
-      </div>
-      {session.waiting_since != null && (
-        <span className="t-footnote need-since num">{formatRunTime(Date.now() / 1000 - session.waiting_since)}</span>
-      )}
-      {children}
-    </div>
   );
 }
 
@@ -69,12 +40,29 @@ interface NeedsYouProps {
 
 export default function NeedsYou({ sessions, groupNames, onOpenSession }: NeedsYouProps) {
   return (
-    <section className="needs" aria-label="Needs You">
-      {sessions.map((session) => (
-        <NeedTicket key={session.id} session={session} place={session.parent?.title ?? groupNames.get(session.group_id)} hasPill>
-          <NeedButton session={session} fallbackLabel="Open Session" onFallback={() => onOpenSession(session.id)} />
-        </NeedTicket>
-      ))}
+    <section className="board-needs" aria-label="Needs You">
+      {sessions.map((session) => {
+        const text = getNeedText(session);
+        const place = session.parent?.title ?? groupNames.get(session.group_id) ?? "";
+        return (
+          <div key={session.id} className="board-need" data-testid={`need-${session.id}`}>
+            <Glyph look="needs" />
+            <span className="board-need-title cut" title={session.title}>
+              {session.title}
+            </span>
+            <span className="board-need-text cut" title={text}>
+              {text}
+            </span>
+            <span className="board-need-place cut" title={place}>
+              {place}
+            </span>
+            <span className="board-need-time num">
+              {session.waiting_since != null && formatRunTime(Date.now() / 1000 - session.waiting_since)}
+            </span>
+            <NeedButton session={session} fallbackLabel="Open Session" onFallback={() => onOpenSession(session.id)} />
+          </div>
+        );
+      })}
     </section>
   );
 }

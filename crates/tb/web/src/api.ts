@@ -2,6 +2,10 @@ export const PHASES = ["backlog", "planning", "working", "reviewing", "final", "
 
 export type Phase = (typeof PHASES)[number];
 
+export type Step = Exclude<Phase, "done">;
+
+export const STEPS = PHASES.filter((phase): phase is Step => phase !== "done");
+
 export const PHASE_LABELS: Record<Phase, string> = {
   backlog: "Backlog",
   planning: "Planning",
@@ -78,9 +82,11 @@ export interface PageEntry {
   id: string;
   title: string;
   kind: "verdict" | "plan" | "page";
-  state: "live" | "saved";
+  state: "live" | "saved" | "text";
   waiting: boolean;
   at: number;
+  kept?: boolean;
+  goes_at?: number;
   group: string;
   session_id: number | null;
   session_title: string | null;
@@ -139,6 +145,7 @@ export interface Session {
   started_at: number | null;
   ended_at: number | null;
   dispatch?: boolean;
+  step?: Step | null;
   project_id?: number | null;
   button_id?: number | null;
   by_itself?: boolean;
@@ -271,8 +278,6 @@ export interface Group {
   waiting: number;
   task_sessions?: number;
   mate_sessions?: number;
-  open_tickets?: number;
-  finished_tickets?: number;
 }
 
 export interface Job {
@@ -309,6 +314,7 @@ export interface HerdrPane {
   cwd: string;
   title: string;
   state: "idle" | "working" | "blocked" | "unknown";
+  step?: Step | null;
   project_id?: number | null;
   question?: string | null;
   quick?: string[];
@@ -385,6 +391,10 @@ export function isRamLow(status: Status): boolean {
 
 export function formatTime(seconds: number | null): string {
   return seconds === null ? "" : new Date(seconds * 1000).toLocaleString();
+}
+
+export function getLavishLink(page: PageEntry): string | null {
+  return page.answer_url?.startsWith("http://127.0.0.1:") ? page.answer_url : null;
 }
 
 export function formatRam(megabytes: number): string {

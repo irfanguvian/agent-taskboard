@@ -132,19 +132,19 @@ describe("board", () => {
 
   it("U2 R7: tab title counts waiting sessions and updates on a live change", async () => {
     render(<App />);
-    await waitFor(() => expect(document.title).toBe("(1) Taskboard"));
+    await waitFor(() => expect(document.title).toBe("(1) agent-taskboard"));
     data.status = { ...data.status, waiting: 0 };
     data.sessions[0] = { ...data.sessions[0], waiting: false };
     expect(sources.length).toBeGreaterThan(0);
     await act(async () => sources.forEach((s) => s.emit("changed")));
-    await waitFor(() => expect(document.title).toBe("Taskboard"));
+    await waitFor(() => expect(document.title).toBe("agent-taskboard"));
   });
 
-  it("U5 R7: a waiting card is marked waiting, and Home counts it", async () => {
+  it("U5 R7: a waiting card is marked waiting, and Agents counts it", async () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("card-1")).toHaveAttribute("data-waiting", "true"));
     expect(screen.getByTestId("card-3")).toHaveAttribute("data-waiting", "false");
-    expect(screen.getByTestId("tab-home")).toHaveTextContent("Home1");
+    expect(screen.getByTestId("tab-home")).toHaveTextContent("Agents1");
   });
 });
 

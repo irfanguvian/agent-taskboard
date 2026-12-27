@@ -3,11 +3,9 @@ import { Project } from "./api";
 import { getProjectName, getRunProject } from "./runs";
 import { Launch } from "./useSendBox";
 
-const SEND_WINDOW_MS = 4000;
-
 function LaunchBar({ startedAt }: { startedAt: number }) {
   const [animationDelay] = useState(() => `-${Date.now() - startedAt}ms`);
-  return <i className="launch-bar" style={{ animationDuration: `${SEND_WINDOW_MS}ms`, animationDelay }} />;
+  return <i className="command-launch-bar" style={{ animationDelay }} />;
 }
 
 interface LaunchStripProps {
@@ -21,32 +19,36 @@ interface LaunchStripProps {
 
 export default function LaunchStrip({ launch, projects, hasOtherRun, isBusy, onChange, onStop }: LaunchStripProps) {
   return (
-    <div className="launch" data-testid="launch" role="status">
-      <div className="launch-top">
-        <span className="t-headline">Starts in {getRunProject(projects, launch.session)}</span>
-        <span className="t-footnote">{launch.failure ?? (hasOtherRun ? "another run is there" : "not sent yet")}</span>
-        <button type="button" className="btn btn-plain btn-sm" disabled={isBusy} onClick={onStop}>
-          Stop<kbd>Esc</kbd>
-        </button>
-      </div>
-      <div className="picks">
-        {launch.others.map((projectId, index) => {
-          const name = getProjectName(projects, projectId, "");
-          return (
-            <button
-              key={projectId}
-              type="button"
-              className="btn btn-gray btn-sm"
-              aria-label={`Change to ${name}`}
-              disabled={isBusy}
-              onClick={() => onChange(projectId)}
-            >
-              <span>{name}</span>
-              <kbd>⌥{index + 1}</kbd>
-            </button>
-          );
-        })}
-      </div>
+    <div className="command-launch" data-testid="launch" role="status">
+      <span className="command-launch-text">
+        Starts in <b>{getRunProject(projects, launch.session)}</b>
+      </span>
+      {launch.failure !== null ? (
+        <span className="err">{launch.failure}</span>
+      ) : (
+        <span className="subtle">{hasOtherRun ? "another run is there" : "not sent yet"}</span>
+      )}
+      <span className="grow" />
+      {launch.others.map((projectId, index) => {
+        const name = getProjectName(projects, projectId, "");
+        return (
+          <button
+            key={projectId}
+            type="button"
+            className="btn"
+            aria-label={`Change to ${name}`}
+            title={`Change to ${name}`}
+            disabled={isBusy}
+            onClick={() => onChange(projectId)}
+          >
+            <span className="cut">{name}</span>
+            <kbd>⌥{index + 1}</kbd>
+          </button>
+        );
+      })}
+      <button type="button" className="btn" disabled={isBusy} onClick={onStop}>
+        Stop<kbd>Esc</kbd>
+      </button>
       <LaunchBar key={launch.session.id} startedAt={launch.startedAt} />
     </div>
   );

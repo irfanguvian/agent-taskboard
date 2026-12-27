@@ -3,16 +3,16 @@ import ScreenHead from "./ScreenHead";
 import { Audit, AuditPlace, AuditResult, approveAudit, sendRequest } from "./api";
 import { formatDayAndHour } from "./moments";
 
-const RESULT_PILLS: Record<AuditResult, { label: string; hue: string }> = {
-  not_checked: { label: "Not Checked", hue: "hue-butter" },
-  checked: { label: "Checked", hue: "hue-gray" },
-  in_line: { label: "In Line", hue: "hue-gray" },
-  checking: { label: "Checking", hue: "hue-sky" },
-  needs_yes: { label: "Needs Your Yes", hue: "hue-peach" },
-  nothing_to_change: { label: "Nothing to Change", hue: "hue-mint" },
-  changing: { label: "Changing", hue: "hue-sky" },
-  changed: { label: "Changed", hue: "hue-mint" },
-  failed: { label: "Did Not Finish", hue: "hue-rose" },
+const RESULT_STATES: Record<AuditResult, { label: string; state?: "needs" | "working" | "ready" | "failed" }> = {
+  not_checked: { label: "Not Checked" },
+  checked: { label: "Checked" },
+  in_line: { label: "In Line" },
+  checking: { label: "Checking", state: "working" },
+  needs_yes: { label: "Needs Your Yes", state: "needs" },
+  nothing_to_change: { label: "Nothing to Change", state: "ready" },
+  changing: { label: "Changing", state: "working" },
+  changed: { label: "Changed", state: "ready" },
+  failed: { label: "Did Not Finish", state: "failed" },
 };
 
 const AT_WORK: AuditResult[] = ["in_line", "checking", "changing"];
@@ -28,31 +28,33 @@ interface PlaceRowProps {
 
 function PlaceRow({ place, isBusy, onApprove, onCheckAgain, onOpenRun }: PlaceRowProps) {
   const { name, result, session_id: sessionId } = place;
-  const { label, hue } = RESULT_PILLS[result] ?? RESULT_PILLS.not_checked;
+  const { label, state } = RESULT_STATES[result] ?? RESULT_STATES.not_checked;
   return (
     <tr>
-      <td className="cell-title">{name}</td>
-      <td className="subtle wide-only">{place.rules}</td>
+      <td>
+        <b>{name}</b>
+      </td>
+      <td className="muted table-wide">{place.rules}</td>
       <td>{place.checked_at === null ? "Not yet" : formatDayAndHour(place.checked_at)}</td>
       <td>
-        <span className={`pill ${hue}`}>
-          <span>{label}</span>
+        <span className="state" data-state={state}>
+          {label}
         </span>
       </td>
       <td>
-        <div className="actions">
+        <div className="table-actions">
           {result === "needs_yes" && (
-            <button type="button" className="btn btn-tinted btn-sm" aria-label={`Approve ${name}`} disabled={isBusy} onClick={onApprove}>
+            <button type="button" className="btn btn-primary" aria-label={`Approve ${name}`} disabled={isBusy} onClick={onApprove}>
               Approve
             </button>
           )}
           {result === "failed" && (
-            <button type="button" className="btn btn-gray btn-sm" aria-label={`Check Again: ${name}`} disabled={isBusy} onClick={onCheckAgain}>
+            <button type="button" className="btn" aria-label={`Check Again: ${name}`} disabled={isBusy} onClick={onCheckAgain}>
               Check Again
             </button>
           )}
           {sessionId !== null && WITH_OPEN_RUN.includes(result) && (
-            <button type="button" className="btn btn-plain btn-sm" aria-label={`Open ${name}`} onClick={() => onOpenRun(sessionId)}>
+            <button type="button" className="btn" aria-label={`Open ${name}`} onClick={() => onOpenRun(sessionId)}>
               Open
             </button>
           )}
@@ -88,7 +90,7 @@ export default function PromptAudit({ audit, isFailed, onOpenRun, onChanged, onT
   const startAudit = (only?: { project_id: number }) => runRequest(() => sendRequest("/api/audit", "POST", only ?? {}));
 
   return (
-    <div className="screen">
+    <>
       <ScreenHead title="Prompt Audit" subtitle="Checks the rules and skills of every project against the model you use">
         {places.length > 0 && (
           <button
@@ -101,60 +103,59 @@ export default function PromptAudit({ audit, isFailed, onOpenRun, onChanged, onT
           </button>
         )}
       </ScreenHead>
-      {audit?.is_new_model && (
-        <p className="audit-note t-subheadline">You switched to a new model. Your prompts were last checked for the old one.</p>
-      )}
-      {failure !== null && (
-        <p className="err" role="alert">
-          {failure}
-        </p>
-      )}
-      {audit === null && isFailed && (
-        <p className="err" role="alert">
-          Couldn’t load the audit.
-        </p>
-      )}
-      {audit === null && !isFailed && <div className="skel part-skel" />}
-      {audit !== null && places.length === 0 && (
-        <div className="card empty-state">
-          <p className="empty-title">Nothing to Audit Yet</p>
-          <p>A project shows here once it has a CLAUDE.md, a rule or a skill.</p>
+      <div className="scroll">
+        <div className="pad">
+          {audit?.is_new_model && (
+            <p className="table-note">You switched to a new model. Your prompts were last checked for the old one.</p>
+          )}
+          {failure !== null && (
+            <p className="err" role="alert">
+              {failure}
+            </p>
+          )}
+          {audit === null && isFailed && (
+            <p className="err" role="alert">
+              Couldn’t load the audit.
+            </p>
+          )}
+          {audit === null && !isFailed && <div className="skel" />}
+          {audit !== null && places.length === 0 && (
+            <p className="empty">A project shows here once it has a CLAUDE.md, a rule or a skill.</p>
+          )}
+          {places.length > 0 && (
+            <>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Place</th>
+                    <th scope="col" className="table-wide">
+                      Rules
+                    </th>
+                    <th scope="col">Last Check</th>
+                    <th scope="col">Result</th>
+                    <th scope="col">
+                      <span className="sr-only">Action</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {places.map((place) => (
+                    <PlaceRow
+                      key={place.project_id}
+                      place={place}
+                      isBusy={isBusy}
+                      onApprove={() => runRequest(() => approveAudit(place.project_id), "Changes Approved")}
+                      onCheckAgain={() => startAudit({ project_id: place.project_id })}
+                      onOpenRun={onOpenRun}
+                    />
+                  ))}
+                </tbody>
+              </table>
+              <p className="table-note subtle">Two run at a time while RAM is free. Nothing changes before you approve it.</p>
+            </>
+          )}
         </div>
-      )}
-      {places.length > 0 && (
-        <>
-          <div className="card card-flush table-scroll">
-            <table className="table project-table">
-              <thead>
-                <tr>
-                  <th scope="col">Place</th>
-                  <th scope="col" className="wide-only">
-                    Rules
-                  </th>
-                  <th scope="col">Last Check</th>
-                  <th scope="col">Result</th>
-                  <th scope="col">
-                    <span className="sr-only">Action</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {places.map((place) => (
-                  <PlaceRow
-                    key={place.project_id}
-                    place={place}
-                    isBusy={isBusy}
-                    onApprove={() => runRequest(() => approveAudit(place.project_id), "Changes Approved")}
-                    onCheckAgain={() => startAudit({ project_id: place.project_id })}
-                    onOpenRun={onOpenRun}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="t-footnote subtle">Two run at a time while RAM is free. Nothing changes before you approve it.</p>
-        </>
-      )}
-    </div>
+      </div>
+    </>
   );
 }

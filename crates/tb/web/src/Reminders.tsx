@@ -1,7 +1,30 @@
-import { useState } from "react";
-import { Icon } from "./icons";
+import AgentRow, { AgentGroup, useRowRequest } from "./AgentRow";
 import { Reminder, sendRequest } from "./api";
 import { isDue } from "./moments";
+
+interface ReminderRowProps {
+  reminder: Reminder;
+  onChanged: () => void;
+}
+
+function ReminderRow({ reminder, onChanged }: ReminderRowProps) {
+  const { isBusy, failure, runRequest } = useRowRequest({ onChanged });
+  const due = reminder.due ? `due ${reminder.due}` : "no due date";
+  return (
+    <AgentRow
+      testId={`reminder-${reminder.id}`}
+      look="queued"
+      title={reminder.text}
+      text={reminder.session_title ? `${due} · from ${reminder.session_title}` : due}
+      actions={
+        <button type="button" className="btn" disabled={isBusy} onClick={() => runRequest(() => sendRequest(`/api/reminders/${reminder.id}/clear`, "POST"))}>
+          Clear
+        </button>
+      }
+      failure={failure}
+    />
+  );
+}
 
 interface RemindersProps {
   reminders: Reminder[] | null;
@@ -9,48 +32,13 @@ interface RemindersProps {
 }
 
 export default function Reminders({ reminders, onChanged }: RemindersProps) {
-  const [failure, setFailure] = useState<string | null>(null);
-  const dueReminders = reminders?.filter((reminder) => isDue(reminder.due)) ?? [];
-
-  async function clearReminder(reminderId: number) {
-    const error = await sendRequest(`/api/reminders/${reminderId}/clear`, "POST");
-    setFailure(error);
-    if (error === null) onChanged();
-  }
-
-  if (reminders !== null && dueReminders.length === 0) return null;
-
+  if (reminders === null) return <AgentGroup name="Reminders" empty={<p className="agent-quiet err">Couldn’t load the reminders.</p>} />;
+  const dueReminders = reminders.filter((reminder) => isDue(reminder.due));
   return (
-    <section className="home-part is-reminders" aria-label="Reminders">
-      <div className="part-head">
-        <h2 className="t-headline">Reminders</h2>
-        {reminders !== null && <span className="t-footnote subtle num">{dueReminders.length}</span>}
-      </div>
-      {reminders === null && <p className="err">Couldn’t load the reminders.</p>}
-      {failure !== null && (
-        <p className="err" role="alert">
-          {failure}
-        </p>
-      )}
-      {dueReminders.length > 0 && (
-        <ul className="card card-flush rows">
-          {dueReminders.map((reminder) => (
-            <li key={reminder.id} className="reminder-row" data-testid={`reminder-${reminder.id}`}>
-              <div className="reminder-main">
-                <span className="cell-title">{reminder.text}</span>
-                <span className="t-footnote subtle">
-                  {reminder.due ? `due ${reminder.due}` : "no due date"}
-                  {reminder.session_title && ` · from ${reminder.session_title}`}
-                </span>
-              </div>
-              <button type="button" className="btn btn-gray btn-sm" onClick={() => clearReminder(reminder.id)}>
-                <Icon name="check" />
-                Clear
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <AgentGroup name="Reminders" count={dueReminders.length}>
+      {dueReminders.map((reminder) => (
+        <ReminderRow key={reminder.id} reminder={reminder} onChanged={onChanged} />
+      ))}
+    </AgentGroup>
   );
 }

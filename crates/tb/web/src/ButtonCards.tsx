@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import LowRamNotice from "./LowRamNotice";
 import { Answer, LowRam, Session, TaskButton, askServer } from "./api";
 import { Icon } from "./icons";
@@ -40,18 +40,18 @@ interface ButtonCardProps {
 
 function ButtonCard({ button, isRunning, isBusy, auditPlaces, onPress, onEdit }: ButtonCardProps) {
   return (
-    <div className="task-button" data-testid={`button-${button.id}`}>
-      <button type="button" className="card" disabled={isBusy} onClick={onPress}>
-        <Icon name={button.icon} />
-        <span className="cell-title">{button.name}</span>
+    <div className="command-button" data-testid={`button-${button.id}`}>
+      <button type="button" className="command-press cut" title={button.prompt || undefined} disabled={isBusy} onClick={onPress}>
+        {button.name}
         {getButtonLines(button, isRunning, auditPlaces).map((line) => (
-          <span key={line} className="t-footnote subtle">
-            {line}
-          </span>
+          <Fragment key={line}>
+            {" "}
+            <small>{line}</small>
+          </Fragment>
         ))}
       </button>
-      <button type="button" className="icon-btn" aria-label={`Edit ${button.name}`} title={`Edit ${button.name}`} onClick={onEdit}>
-        <Icon name={button.repeats ? "repeat" : "more"} />
+      <button type="button" className="command-edit" aria-label={`Edit ${button.name}`} title={`Edit ${button.name}`} onClick={onEdit}>
+        <Icon name="more" />
       </button>
     </div>
   );
@@ -98,13 +98,7 @@ export default function ButtonCards({
   }
 
   return (
-    <section className="home-part is-buttons" aria-label="Buttons">
-      <div className="part-head">
-        <h2 className="t-headline">Buttons</h2>
-        <button type="button" className="link-btn" onClick={onNew}>
-          New Button
-        </button>
-      </div>
+    <section aria-label="Buttons">
       {lowRamStop !== null && (
         <LowRamNotice
           lowRam={lowRamStop.lowRam}
@@ -113,32 +107,30 @@ export default function ButtonCards({
         />
       )}
       {failure !== null && (
-        <p className="err" role="alert">
+        <p className="err command-state" role="alert">
           {failure}
         </p>
       )}
-      {isFailed && <p className="err">Couldn’t load the buttons.</p>}
-      {buttons === null && !isFailed && <div className="skel part-skel" />}
-      {buttons?.length === 0 && (
-        <div className="card card-flush">
-          <p className="part-empty">No buttons yet. Make one for a prompt you use often.</p>
-        </div>
-      )}
-      {buttons !== null && buttons.length > 0 && (
-        <div className="task-buttons">
-          {buttons.map((button) => (
-            <ButtonCard
-              key={button.id}
-              button={button}
-              isRunning={sessions.some((session) => isRunRunning(session) && session.button_id === button.id)}
-              isBusy={pressedId === button.id}
-              auditPlaces={auditPlaces}
-              onPress={() => pressButton(button)}
-              onEdit={() => onEdit(button)}
-            />
-          ))}
-        </div>
-      )}
+      <div className="command-saved">
+        {isFailed && <p className="err">Couldn’t load the buttons.</p>}
+        {buttons === null && !isFailed && <div className="skel command-saved-wait" />}
+        {buttons?.length === 0 && <p className="subtle">No buttons yet. Make one for a prompt you use often.</p>}
+        {buttons?.map((button) => (
+          <ButtonCard
+            key={button.id}
+            button={button}
+            isRunning={sessions.some((session) => isRunRunning(session) && session.button_id === button.id)}
+            isBusy={pressedId === button.id}
+            auditPlaces={auditPlaces}
+            onPress={() => pressButton(button)}
+            onEdit={() => onEdit(button)}
+          />
+        ))}
+        <button type="button" className="btn btn-quiet" onClick={onNew}>
+          <Icon name="plus" />
+          New Button
+        </button>
+      </div>
     </section>
   );
 }

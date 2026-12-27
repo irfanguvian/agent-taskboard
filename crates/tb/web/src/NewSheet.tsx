@@ -68,10 +68,10 @@ export default function NewSheet({ onClose, onCreated }: NewSheetProps) {
           </p>
         )}
         <div className="sheet-actions">
-          <button type="button" className="btn btn-gray" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn" disabled={busy || !isComplete}>
+          <button type="submit" className="btn btn-primary" disabled={busy || !isComplete}>
             Create session
           </button>
         </div>

@@ -119,31 +119,31 @@ export default function ButtonSheet({ button, projects, hasRepeat, onChanged, on
         <div className="sheet-actions button-actions" ref={actionsRef}>
           {button !== null && isAskingDelete ? (
             <>
-              <p className="t-label">Delete this button?</p>
+              <p className="field-label">Delete this button?</p>
               <button
                 key="delete"
                 type="button"
-                className="btn btn-danger-fill"
+                className="btn btn-danger"
                 disabled={isBusy}
                 onClick={() => changeButton(`/api/buttons/${button.id}`, "DELETE", "Button Deleted")}
               >
                 Delete
               </button>
-              <button key="keep" type="button" className="btn btn-gray" data-first onClick={() => setIsAskingDelete(false)}>
+              <button key="keep" type="button" className="btn" data-first onClick={() => setIsAskingDelete(false)}>
                 Keep
               </button>
             </>
           ) : (
             <>
               {button !== null && (
-                <button key="ask" type="button" className="btn btn-plain" data-first onClick={() => setIsAskingDelete(true)}>
+                <button key="ask" type="button" className="btn btn-quiet" data-first onClick={() => setIsAskingDelete(true)}>
                   Delete Button
                 </button>
               )}
-              <button key="cancel" type="button" className="btn btn-gray" onClick={onClose}>
+              <button key="cancel" type="button" className="btn" onClick={onClose}>
                 Cancel
               </button>
-              <button key="save" type="submit" className="btn" disabled={isBusy || !isComplete}>
+              <button key="save" type="submit" className="btn btn-primary" disabled={isBusy || !isComplete}>
                 Save Button
               </button>
             </>

@@ -1,42 +1,39 @@
-import { Icon } from "./icons";
+import ScreenHead from "./ScreenHead";
 import { Status, formatRam, isRamLow } from "./api";
+import { Icon } from "./icons";
+
+function getCapacityTexts(status: Status): string[] {
+  const most = status.max_running === null ? "" : `/${status.max_running}`;
+  return [
+    `RAM free ${status.ram_free_percent}%`,
+    `sessions ${formatRam(status.sessions_ram_mb ?? 0)}`,
+    `Running ${status.running}${most}`,
+    `Queue ${status.queued}`,
+  ];
+}
 
 interface ToolbarProps {
   status: Status | null;
-  onEditGroups: () => void;
   onNew: () => void;
 }
 
-export default function Toolbar({ status, onEditGroups, onNew }: ToolbarProps) {
+export default function Toolbar({ status, onNew }: ToolbarProps) {
+  const texts = status === null ? [] : getCapacityTexts(status);
   return (
-    <header className="toolbar" data-testid="toolbar">
-      <h1 className="t-large-title tb-title">Board</h1>
-      {status && (
-        <ul className="stats" aria-label="Capacity">
-          <li className={`pill ${isRamLow(status) ? "hue-rose" : "hue-gray"}`}>
-            <span>RAM free {status.ram_free_percent}%</span>
-          </li>
-          <li className="pill hue-gray">
-            <span>sessions {formatRam(status.sessions_ram_mb ?? 0)}</span>
-          </li>
-          <li className="pill hue-gray">
-            <span>
-              Running {status.running}
-              {status.max_running === null ? "" : `/${status.max_running}`}
-            </span>
-          </li>
-          <li className="pill hue-gray">
-            <span>Queue {status.queued}</span>
-          </li>
+    <ScreenHead title="Board" testId="toolbar">
+      {status !== null && (
+        <ul className="board-capacity cut num" aria-label="Capacity" title={texts.join(", ")}>
+          {texts.map((text, index) => (
+            <li key={text} data-low={index === 0 && isRamLow(status)}>
+              {text}
+            </li>
+          ))}
         </ul>
       )}
-      <button type="button" className="icon-btn" aria-label="Edit groups" title="Edit Groups" onClick={onEditGroups}>
-        <Icon name="pencil" />
-      </button>
-      <button type="button" className="btn" onClick={onNew}>
+      <button type="button" className="btn btn-primary" onClick={onNew}>
         <Icon name="plus" />
         New
       </button>
-    </header>
+    </ScreenHead>
   );
 }

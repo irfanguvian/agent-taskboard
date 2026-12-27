@@ -187,7 +187,7 @@ describe("History delete and verdicts", () => {
 });
 
 describe("From herdr", () => {
-  it("U22 F9: your herdr panes show with title, folder and state; a pane opens a sheet with its terminal and a send box", async () => {
+  it("U22 F9: your herdr panes show with title, folder and state; a pane opens a sheet with its terminal and nothing below it", async () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByTestId("tab-home"));
@@ -199,7 +199,8 @@ describe("From herdr", () => {
     await user.click(pane);
     const sheet = await screen.findByRole("dialog", { name: "My work" });
     expect(within(sheet).getByTestId("terminal")).toHaveTextContent("terminal w9:p1");
-    await user.type(within(sheet).getByLabelText("Message"), "keep going{Enter}");
-    await waitFor(() => expect(bodyOf("/api/herdr/send")).toEqual({ pane: "w9:p1", text: "keep going" }));
+    expect(within(sheet).getByTestId("terminal")).toBeVisible();
+    expect(within(sheet).queryByRole("textbox")).toBeNull();
+    expect(posted("/api/herdr/send")).toHaveLength(0);
   });
 });

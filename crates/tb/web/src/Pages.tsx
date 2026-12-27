@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Icon } from "./icons";
-import { PageEntry, formatClock } from "./api";
+import ScreenHead from "./ScreenHead";
+import { PageEntry, formatClock, getLavishLink, sendRequest } from "./api";
+import { formatDay } from "./moments";
 
 type PageFilter = "all" | "plan" | "verdict";
 
@@ -38,40 +39,104 @@ function isMatch(page: PageEntry, filter: PageFilter, search: string): boolean {
 
 function getAnswerUrl(page: PageEntry): string | null {
   if (!page.waiting) return null;
-  return page.answer_url?.startsWith("http://127.0.0.1:") ? page.answer_url : `/api/pages/${page.id.slice(1)}/open`;
+  return getLavishLink(page) ?? `/api/pages/${page.id.slice(1)}/open`;
 }
 
-function Preview({ page, onOpenSession }: { page: PageEntry; onOpenSession: (id: number) => void }) {
+function getPageLine(page: PageEntry): string {
+  const state = page.state === "text" ? "text only" : page.kept ? "kept" : null;
+  return [KIND_LABELS[page.kind], formatClock(page.at), state, page.session_title].filter(Boolean).join(" · ");
+}
+
+function getTextOnlyDay(page: PageEntry): string | null {
+  if (page.goes_at == null) return null;
+  const isGone = page.goes_at <= Date.now() / 1000;
+  const day = formatDay(page.goes_at);
+  return `text only ${isGone || day === "Today" ? "today" : `from ${day}`}`;
+}
+
+function getCountText(count: number): string {
+  return count === 1 ? "1 plan or verdict" : `${count} plans and verdicts`;
+}
+
+interface PreviewProps {
+  page: PageEntry;
+  onOpenSession: (id: number) => void;
+  onChanged: () => void;
+}
+
+function Preview({ page, onOpenSession, onChanged }: PreviewProps) {
+  const [isBusy, setIsBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const answerUrl = getAnswerUrl(page);
   const sessionId = page.session_id;
+  const isKept = page.kept === true;
+
+  async function switchKeep() {
+    setIsBusy(true);
+    const error = await sendRequest("/api/pages/keep", "POST", { id: page.id, keep: !isKept });
+    setIsBusy(false);
+    setFailure(error);
+    if (error === null) onChanged();
+  }
+
   return (
-    <div className="pages-view">
-      <div className="pages-head">
-        <div className="need-text">
-          <h2 className="t-headline">{page.title}</h2>
-          <p className="t-footnote subtle">
-            {KIND_LABELS[page.kind]} · {formatClock(page.at)}
-            {page.session_title ? ` · ${page.session_title}` : ""}
-          </p>
+    <article className="pages-view">
+      <header className="pages-view-head">
+        <div className="pages-view-name">
+          <h2 className="t-title">{page.title}</h2>
+          <p className="subtle">{[getPageLine(page), getTextOnlyDay(page)].filter(Boolean).join(" · ")}</p>
         </div>
-        <div className="actions">
+        <div className="pages-actions">
           {sessionId !== null && (
-            <button type="button" className="btn btn-gray btn-sm" onClick={() => onOpenSession(sessionId)}>
+            <button type="button" className="btn" onClick={() => onOpenSession(sessionId)}>
               Go to Session
             </button>
           )}
-          <a className="btn btn-gray btn-sm" href={page.url} target="_blank" rel="noopener noreferrer">
+          {page.state !== "text" && (
+            <button type="button" className="btn" aria-pressed={isKept} disabled={isBusy} onClick={switchKeep}>
+              {isKept ? "Kept" : "Keep"}
+            </button>
+          )}
+          <a className="btn" href={page.url} target="_blank" rel="noopener noreferrer">
             Open Full Page
           </a>
           {answerUrl && (
-            <a className="btn btn-sm" href={answerUrl} target="_blank" rel="noopener noreferrer">
+            <a className="btn btn-primary" href={answerUrl} target="_blank" rel="noopener noreferrer">
               Answer
             </a>
           )}
         </div>
-      </div>
+      </header>
+      {failure !== null && (
+        <p className="err" role="alert">
+          {failure}
+        </p>
+      )}
       <iframe key={page.url} title="Preview" src={page.url} sandbox="allow-scripts" />
-    </div>
+    </article>
+  );
+}
+
+function PageRow({ page, isChosen, onChoose }: { page: PageEntry; isChosen: boolean; onChoose: (id: string) => void }) {
+  const line = getPageLine(page);
+  return (
+    <button
+      type="button"
+      className="pages-row"
+      data-testid={`page-${page.id}`}
+      aria-current={isChosen ? "true" : undefined}
+      onClick={() => onChoose(page.id)}
+    >
+      <span className="pages-row-title">{page.title}</span>
+      <span className="subtle cut" title={line}>
+        {line}
+      </span>
+      {page.waiting && (
+        <span className="state" data-state="needs">
+          Needs You
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -79,9 +144,10 @@ interface PagesProps {
   pages: PageEntry[] | null;
   failure: string | null;
   onOpenSession: (id: number) => void;
+  onChanged: () => void;
 }
 
-export default function Pages({ pages, failure, onOpenSession }: PagesProps) {
+export default function Pages({ pages, failure, onOpenSession, onChanged }: PagesProps) {
   const [filter, setFilter] = useState<PageFilter>("all");
   const [search, setSearch] = useState("");
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -96,74 +162,60 @@ export default function Pages({ pages, failure, onOpenSession }: PagesProps) {
 
   return (
     <>
-      {failure !== null && (
-        <p className="err" role="alert">
-          {failure}
-        </p>
-      )}
-      <div className="card card-flush pages">
-        <div className="pages-list">
-          <div className="pages-tools">
-            <div className="seg" role="group" aria-label="Page type">
-              {FILTERS.map((entry) => (
-                <button key={entry.id} type="button" aria-pressed={filter === entry.id} onClick={() => setFilter(entry.id)}>
-                  {entry.label}
-                </button>
-              ))}
-            </div>
-            <div className="search">
-              <Icon name="search" />
-              <input
-                type="search"
-                aria-label="Search pages"
-                placeholder="Search pages"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </div>
-          </div>
-          <div className="pages-groups">
-            {groups.map((group) => (
-              <section key={group.name} aria-label={group.name}>
-                <p className="t-footnote subtle rail-label pages-group">
-                  <span>{group.name}</span>
-                  <span className="num">{group.pages.length}</span>
-                </p>
-                {group.pages.map((page) => (
-                  <button
-                    key={page.id}
-                    type="button"
-                    className="rail-row"
-                    data-testid={`page-${page.id}`}
-                    aria-current={page.id === chosenPage?.id ? "true" : undefined}
-                    onClick={() => setChosenId(page.id)}
-                  >
-                    <span className="cell-title">{page.title}</span>
-                    <span className="child-state t-footnote subtle">
-                      <span>
-                        {KIND_LABELS[page.kind]} · {formatClock(page.at)}
-                        {page.session_title ? ` · ${page.session_title}` : ""}
+      <ScreenHead
+        title="Pages"
+        subtitle={`${pages === null ? "Plans and verdicts" : getCountText(pages.length)}. After 7 days without use only the text stays`}
+      />
+      <div className="scroll">
+        <div className="pad pages-pad">
+          {failure !== null && (
+            <p className="err" role="alert">
+              {failure}
+            </p>
+          )}
+          {pages === null && failure === null && <div className="skel" />}
+          {pages?.length === 0 && <p className="empty">Plans and verdicts show here once a session opens one.</p>}
+          {pages !== null && pages.length > 0 && (
+            <div className="pages">
+              <div className="pages-list">
+                <div className="pages-tools">
+                  <div className="tabs" role="group" aria-label="Page type">
+                    {FILTERS.map((entry) => (
+                      <button key={entry.id} type="button" aria-pressed={filter === entry.id} onClick={() => setFilter(entry.id)}>
+                        {entry.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    className="input"
+                    aria-label="Search pages"
+                    placeholder="Search pages"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </div>
+                {groups.map((group) => (
+                  <section key={group.name} aria-label={group.name}>
+                    <p className="pages-group">
+                      <span className="cut" title={group.name}>
+                        {group.name}
                       </span>
-                      {page.waiting && (
-                        <span className="pill hue-peach">
-                          <span>Needs You</span>
-                        </span>
-                      )}
-                    </span>
-                  </button>
+                      <span className="num">{group.pages.length}</span>
+                    </p>
+                    {group.pages.map((page) => (
+                      <PageRow key={page.id} page={page} isChosen={page.id === chosenPage?.id} onChoose={setChosenId} />
+                    ))}
+                  </section>
                 ))}
-              </section>
-            ))}
-          </div>
+                {shownPages.length === 0 && (
+                  <p className="empty">{search.trim() === "" ? "No page of this type yet." : "No page has these words."}</p>
+                )}
+              </div>
+              {chosenPage && <Preview key={chosenPage.id} page={chosenPage} onOpenSession={onOpenSession} onChanged={onChanged} />}
+            </div>
+          )}
         </div>
-        {chosenPage ? (
-          <Preview page={chosenPage} onOpenSession={onOpenSession} />
-        ) : (
-          <div className="empty-state">
-            <p className="empty-title">No Pages</p>
-            <p>{pages === null ? "The list is not loaded yet." : "Plans and verdicts show here once a session opens one."}</p>
-          </div>
-        )}
       </div>
     </>
   );

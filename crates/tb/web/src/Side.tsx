@@ -1,12 +1,14 @@
-import { Icon, IconName } from "./icons";
-import { ModelSettings, Project, Status, isRamLow } from "./api";
+import { CSSProperties } from "react";
+import { Icon, IconName, Mark } from "./icons";
+import { HerdrPane, ModelSettings, Project, Session, Status, isRamLow } from "./api";
+import { switchTheme } from "./theme";
 
 export const SCREENS = ["home", "board", "pages", "history", "projects", "audit"] as const;
 
 export type Screen = (typeof SCREENS)[number];
 
 const TABS: { id: Screen; label: string; icon: IconName }[] = [
-  { id: "home", label: "Home", icon: "home" },
+  { id: "home", label: "Agents", icon: "terminal" },
   { id: "board", label: "Board", icon: "board" },
   { id: "pages", label: "Pages", icon: "page" },
   { id: "history", label: "History", icon: "history" },
@@ -15,10 +17,7 @@ const TABS: { id: Screen; label: string; icon: IconName }[] = [
 
 const PROJECTS_TAB_ID = "projects-tab";
 const LATEST_PROJECTS = 7;
-
-type ProjectState = "needs" | "running" | "quiet";
-
-const STATE_HUES: Record<ProjectState, string> = { needs: "hue-peach", running: "hue-mint", quiet: "hue-gray" };
+const RAM_BLOCK = 5;
 
 function getRoomText(status: Status): string | null {
   if (isRamLow(status)) {
@@ -32,13 +31,12 @@ function getRoomText(status: Status): string | null {
 
 function RamMeter({ status }: { status: Status }) {
   const roomText = getRoomText(status);
+  const used = Math.round((100 - status.ram_free_percent) / RAM_BLOCK) * RAM_BLOCK;
   return (
-    <div className="ram">
-      <span className="t-footnote">RAM {status.ram_free_percent}% free</span>
-      <div className="meter" data-low={isRamLow(status)}>
-        <i style={{ width: `${100 - status.ram_free_percent}%` }} />
-      </div>
-      {roomText && <span className="t-footnote subtle">{roomText}</span>}
+    <div className="side-ram">
+      <span>RAM {status.ram_free_percent}% free</span>
+      <div className="side-meter" data-low={isRamLow(status)} style={{ "--used": `${used}%` } as CSSProperties} />
+      {roomText && <span className="subtle">{roomText}</span>}
     </div>
   );
 }
@@ -54,10 +52,11 @@ interface TabButtonProps {
   icon: IconName;
   isSelected: boolean;
   count?: number;
+  isYourTurn?: boolean;
   onSelect: (screen: Screen) => void;
 }
 
-function TabButton({ id, screen, label, icon, isSelected, count = 0, onSelect }: TabButtonProps) {
+function TabButton({ id, screen, label, icon, isSelected, count = 0, isYourTurn = false, onSelect }: TabButtonProps) {
   return (
     <button
       type="button"
@@ -70,20 +69,28 @@ function TabButton({ id, screen, label, icon, isSelected, count = 0, onSelect }:
       onClick={() => onSelect(screen)}
     >
       <Icon name={icon} />
-      <span>{label}</span>
-      {count > 0 && <span className="badge">{count}</span>}
+      <span className="cut">{label}</span>
+      {count > 0 && (
+        <span className="side-count" data-turn={isYourTurn}>
+          {count}
+        </span>
+      )}
     </button>
   );
 }
+
+type Work = Session | HerdrPane;
 
 interface SideProps {
   screen: Screen;
   status: Status | null;
   projects: Project[] | null;
   needsCount: number;
-  needingProjectIds: Set<number | null | undefined>;
-  runningProjectIds: Set<number | null | undefined>;
+  boardCount: number;
+  needs: Work[];
+  runs: Work[];
   settings: ModelSettings | null;
+  onOpenNextNeed: () => void;
   onSelectScreen: (screen: Screen) => void;
   onSelectProject: (projectId: number) => void;
   onEditModel: () => void;
@@ -94,21 +101,29 @@ export default function Side({
   status,
   projects,
   needsCount,
-  needingProjectIds,
-  runningProjectIds,
+  boardCount,
+  needs,
+  runs,
   settings,
+  onOpenNextNeed,
   onSelectScreen,
   onSelectProject,
   onEditModel,
 }: SideProps) {
-  function getState(project: Project): ProjectState {
-    if (needingProjectIds.has(project.id)) return "needs";
-    return runningProjectIds.has(project.id) ? "running" : "quiet";
-  }
+  const counts: Partial<Record<Screen, number>> = { home: needsCount, board: boardCount };
 
   return (
     <aside className="side">
-      <p className="side-brand">Taskboard</p>
+      <p className="side-brand">
+        <Mark isYourTurn={needsCount > 0} />
+        <span>agent-taskboard</span>
+      </p>
+      {status && (
+        <button type="button" className="side-pulse" title="Open the next agent that needs you (N)" onClick={onOpenNextNeed}>
+          {needsCount > 0 ? <b>{needsCount} need you</b> : <span>Nobody waits</span>}
+          <span>{runs.length} running</span>
+        </button>
+      )}
       <div role="tablist" aria-label="View" aria-orientation="vertical" aria-owns={PROJECTS_TAB_ID}>
         {TABS.map((tab) => (
           <TabButton
@@ -117,26 +132,32 @@ export default function Side({
             label={tab.label}
             icon={tab.icon}
             isSelected={screen === tab.id}
-            count={tab.id === "home" ? needsCount : 0}
+            count={counts[tab.id]}
+            isYourTurn={tab.id === "home"}
             onSelect={onSelectScreen}
           />
         ))}
       </div>
       <p className="side-label">Projects</p>
       {(projects ?? []).slice(0, LATEST_PROJECTS).map((project) => {
-        const state = getState(project);
+        const isHere = (work: Work) => work.project_id === project.id;
+        const waits = needs.filter(isHere).length;
+        const works = runs.filter(isHere).length;
         return (
           <button
             key={project.id}
             type="button"
             className="side-row"
             data-testid={`project-${project.id}`}
-            data-state={state}
             title={project.name}
             onClick={() => onSelectProject(project.id)}
           >
-            <i className={`dot ${STATE_HUES[state]}`} />
-            <span>{project.name}</span>
+            <span className="cut">{project.name}</span>
+            {waits + works > 0 && (
+              <span className="side-count" data-turn={waits > 0} title={waits > 0 ? `${waits} need you` : `${works} running`}>
+                {waits || works}
+              </span>
+            )}
           </button>
         );
       })}
@@ -149,13 +170,17 @@ export default function Side({
         onSelect={onSelectScreen}
       />
       <div className="side-end">
+        {status && <RamMeter status={status} />}
         {settings && (
-          <button type="button" className="side-row" title="Model of New Sessions" aria-haspopup="dialog" onClick={onEditModel}>
+          <button type="button" className="side-setting" title="Model of New Sessions" aria-haspopup="dialog" onClick={onEditModel}>
+            <span className="cut">{getModelText(settings)}</span>
             <Icon name="sliders" />
-            <span>{getModelText(settings)}</span>
           </button>
         )}
-        {status && <RamMeter status={status} />}
+        <button type="button" className="side-setting" title="Light or Dark" onClick={switchTheme}>
+          <span className="cut">Light or dark</span>
+          <Icon name="moon" />
+        </button>
       </div>
     </aside>
   );

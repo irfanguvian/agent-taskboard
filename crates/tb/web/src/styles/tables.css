@@ -1,0 +1,24 @@
+.table-folder { display: block; color: var(--fg-subtle); overflow-wrap: anywhere; }
+.table-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.table-note { padding: 8px 0; }
+
+.history-tools { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.history-all { display: flex; align-items: center; gap: 8px; margin-right: auto; cursor: pointer; }
+.history-group-name { display: flex; align-items: baseline; gap: 8px; padding: 18px 0 4px; font-weight: 600; }
+.history-group-name > .num { color: var(--fg-subtle); font-weight: 400; }
+.history-table { table-layout: fixed; }
+.history-row { cursor: pointer; }
+.history-tick { width: 28px; }
+.history-title { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+.history-name { font-weight: 500; }
+.history-cell { display: block; }
+.history-group { width: 14%; }
+.history-ended { width: 118px; white-space: nowrap; }
+.history-ids { width: 104px; }
+.history-table td.history-end { width: 260px; }
+.history-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.history-actions > .copy-row { display: block; }
+.history-actions > .copy-row > :is(.copy-label, .copy-text) { display: none; }
+@media (max-width: 900px) {
+  .table :is(.table-wide, .history-group, .history-ids) { display: none; }
+}

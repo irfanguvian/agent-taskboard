@@ -91,6 +91,8 @@ beforeEach(() => {
     if (init?.method === "POST" && url.pathname === "/api/firstmate/message") {
       return failMateMessage ? reply({ error: "herdr agent prompt failed" }, 500) : reply(sessions[1]);
     }
+    if (url.pathname === "/api/guess") return reply({ state: "sure", project_id: 3, three: [3], risky: false, votes: 2 });
+    if (url.pathname === "/api/go") return reply({ session: { ...sessions[0], dispatch: true, project_id: 3 }, others: [] });
     if (init?.method && init.method !== "GET") return reply({ ok: true });
     switch (url.pathname) {
       case "/api/status":
@@ -113,6 +115,8 @@ beforeEach(() => {
         });
       case "/api/reminders":
         return reply([]);
+      case "/api/projects":
+        return reply([{ id: 3, name: "Shop", folder: "/work/repos/shop", last_used_at: NOW, prompts_this_month: 1 }]);
       case "/api/herdr":
         return reply([]);
       case "/api/skills":
@@ -180,19 +184,19 @@ describe("Slash skills in prompt boxes", () => {
     expect(prompt).toHaveValue("src/app /han");
   });
 
-  it("S3: a session's message box lists skills too; Tab inserts and Enter then sends", async () => {
+  it("S3: the command line lists skills too; Tab inserts and ⌘Enter then sends", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByTestId("card-1"));
-    const detail = await screen.findByTestId("detail");
-    const box = within(detail).getByLabelText("Message to the session");
+    await user.click(await screen.findByTestId("tab-home"));
+    const box = screen.getByLabelText("What should an agent do?");
     await user.type(box, "/hand");
-    const list = await within(detail).findByRole("listbox", { name: "Skills" });
+    const list = await screen.findByRole("listbox", { name: "Skills" });
     expect(optionNames(list)).toEqual(["/handoff"]);
     await user.keyboard("{Tab}");
     expect(box).toHaveValue("/handoff ");
-    await user.type(box, "now{Enter}");
-    await waitFor(() => expect(bodyOf("/api/sessions/1/send")).toEqual({ text: "/handoff now" }));
+    await user.type(box, "now{Meta>}{Enter}{/Meta}");
+    await waitFor(() => expect(posted("/api/go")).toHaveLength(1));
+    expect(bodyOf("/api/go")).toEqual(expect.objectContaining({ text: "/handoff now", project_id: 3 }));
   });
 
   it("S4: the New sheet has no Let First mate plan it switch", async () => {

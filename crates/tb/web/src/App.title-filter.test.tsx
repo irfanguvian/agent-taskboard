@@ -105,14 +105,17 @@ describe("no group filter", () => {
     expect(screen.queryByRole("group", { name: "Group filter" })).toBeNull();
   });
 
-  it("U25 filter 3: every session you opened in herdr shows once on Home, herdr worktrees included, and never on the board", async () => {
+  it("U25 filter 3: every session you opened in herdr shows once on the board and once on the first screen, herdr worktrees included", async () => {
     render(<App />);
     await screen.findByTestId("card-13");
-    expect(screen.queryByText("Shop pane")).toBeNull();
+    const titles = ["Harbor pane", "Harbor worktree pane", "Shop pane", "Look-alike pane"];
+    const working = screen.getByTestId("column-working");
+    for (const title of titles) {
+      expect(await within(working).findAllByText(title)).toHaveLength(1);
+      expect(screen.getAllByText(title)).toHaveLength(1);
+    }
     await userEvent.click(screen.getByTestId("tab-home"));
     const running = await screen.findByRole("region", { name: "Running" });
-    for (const title of ["Harbor pane", "Harbor worktree pane", "Shop pane", "Look-alike pane"]) {
-      expect(await within(running).findAllByText(title)).toHaveLength(1);
-    }
+    for (const title of titles) expect(await within(running).findAllByText(title)).toHaveLength(1);
   });
 });

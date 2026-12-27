@@ -55,18 +55,18 @@ export default function FolderField({ id, value, onValueChange }: FolderFieldPro
         onBlur={() => setTimeout(() => setIsListOpen(false), SEARCH_WAIT_MS)}
       />
       {shownMatches.length > 0 && (
-        <ul id={listId} className="popmenu slash-list folder-list" role="listbox" aria-label="Folders">
+        <ul id={listId} className="menu slash-list" role="listbox" aria-label="Folders">
           {shownMatches.map((match) => (
             <li
               key={match.path}
               role="option"
               aria-selected={false}
-              className="popmenu-item slash-option folder-option"
+              className="menu-item slash-option folder-option"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pickFolder(match.path)}
             >
               <span className="folder-path">{match.path}</span>
-              {match.known && <span className="trail slash-description">on the board</span>}
+              {match.known && <span className="slash-description">on the board</span>}
             </li>
           ))}
         </ul>

@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
 import ButtonCards, { PressAnswer } from "./ButtonCards";
 import HomeNeeds from "./HomeNeeds";
+import QueuedList from "./QueuedList";
 import ReadyToRead from "./ReadyToRead";
 import Reminders from "./Reminders";
 import RunningList from "./RunningList";
-import { RunView } from "./RunSheet";
-import ScreenHead from "./ScreenHead";
 import SendBox from "./SendBox";
-import { HerdrPane, Project, Reminder, Session, TaskButton } from "./api";
-import { formatNow } from "./moments";
-import { isPaneNeedingYou, isPaneReady, isRunReady, isRunRunning, isWaitingReport } from "./runs";
+import { HerdrPane, Project, Reminder, Session, Status, TaskButton } from "./api";
+import { isPaneNeedingYou, isPaneReady, isRunReady, isRunRunning, isTicketRunning, isWaitingReport } from "./runs";
 import { SendBoxState } from "./useSendBox";
 
 const CLOCK_MS = 30_000;
@@ -25,8 +23,9 @@ function useClock() {
 interface HomeProps {
   box: SendBoxState;
   hasSheet: boolean;
-  isLoaded: boolean;
+  status: Status | null;
   sessions: Session[];
+  tickets: Session[];
   needs: Session[];
   panes: HerdrPane[];
   reports: number;
@@ -40,7 +39,7 @@ interface HomeProps {
   onOpenAudit: () => void;
   onEditButton: (button: TaskButton) => void;
   onNewButton: () => void;
-  onOpenRun: (session: Session, view: RunView) => void;
+  onOpenRun: (session: Session) => void;
   onOpenPane: (pane: HerdrPane) => void;
   onOpenSession: (id: number) => void;
   onChanged: () => void;
@@ -50,8 +49,9 @@ interface HomeProps {
 export default function Home({
   box,
   hasSheet,
-  isLoaded,
+  status,
   sessions,
+  tickets,
   needs,
   panes,
   reports,
@@ -72,14 +72,69 @@ export default function Home({
   onToast,
 }: HomeProps) {
   useClock();
-  const runningRuns = sessions.filter(isRunRunning);
   const needingPanes = panes.filter(isPaneNeedingYou);
-  const counts = isLoaded ? ` · ${needs.length + needingPanes.length + (reports > 0 ? 1 : 0)} need you · ${runningRuns.length} running` : "";
+  const readyRuns = sessions.filter((session) => isRunReady(session) && !isWaitingReport(session));
+  const readyPanes = panes.filter(isPaneReady);
+  const runningRuns = sessions.filter(isRunRunning);
+  const runningTickets = tickets.filter(isTicketRunning);
+  const runningPanes = panes.filter((pane) => !isPaneNeedingYou(pane) && !isPaneReady(pane));
+  const queuedTickets = tickets.filter((ticket) => ticket.queued && !ticket.stopped);
+  const hasNoWork =
+    reports === 0 && [needs, needingPanes, readyRuns, readyPanes, runningRuns, runningTickets, runningPanes, queuedTickets].every((list) => list.length === 0);
 
   return (
-    <div className="screen home">
-      <ScreenHead title="Home" subtitle={`${formatNow()}${counts}`} />
-      <div className="home-column">
+    <>
+      <h1 className="sr-only">Agents</h1>
+      <div className="scroll">
+        <div className="agent-list">
+          {status === null ? (
+            <div className="agent-wait" aria-hidden="true">
+              <div className="skel" />
+              <div className="skel" />
+              <div className="skel" />
+            </div>
+          ) : (
+            <>
+              <HomeNeeds
+                needs={needs}
+                panes={needingPanes}
+                reports={reports}
+                projects={projects}
+                groupNames={groupNames}
+                onOpenAudit={onOpenAudit}
+                onOpenRun={onOpenRun}
+                onOpenPane={onOpenPane}
+                onOpenSession={onOpenSession}
+                onChanged={onChanged}
+                onToast={onToast}
+              />
+              <ReadyToRead
+                runs={readyRuns}
+                panes={readyPanes}
+                projects={projects}
+                onOpenRun={onOpenRun}
+                onOpenPane={onOpenPane}
+                onChanged={onChanged}
+                onToast={onToast}
+              />
+              <RunningList
+                runs={runningRuns}
+                tickets={runningTickets}
+                panes={runningPanes}
+                projects={projects}
+                groupNames={groupNames}
+                onOpenRun={onOpenRun}
+                onOpenPane={onOpenPane}
+                onOpenSession={onOpenSession}
+              />
+              <QueuedList tickets={queuedTickets} status={status} groupNames={groupNames} onOpenSession={onOpenSession} />
+              {hasNoWork && <p className="empty agent-none">No agent is working. Write what the next one should do.</p>}
+            </>
+          )}
+          <Reminders reminders={reminders} onChanged={onChanged} />
+        </div>
+      </div>
+      <section className="command-area" aria-label="Start an Agent">
         <SendBox box={box} projects={projects} sessions={sessions} hasSheet={hasSheet} />
         <ButtonCards
           buttons={buttons}
@@ -91,39 +146,7 @@ export default function Home({
           onEdit={onEditButton}
           onNew={onNewButton}
         />
-        <RunningList
-          runs={isLoaded ? runningRuns : null}
-          panes={panes.filter((pane) => !isPaneNeedingYou(pane) && !isPaneReady(pane))}
-          projects={projects}
-          onOpenRun={(session) => onOpenRun(session, "terminal")}
-          onOpenPane={onOpenPane}
-        />
-      </div>
-      <div className="home-column">
-        <HomeNeeds
-          needs={isLoaded ? needs : null}
-          panes={needingPanes}
-          reports={reports}
-          projects={projects}
-          groupNames={groupNames}
-          onOpenAudit={onOpenAudit}
-          onOpenRun={(session) => onOpenRun(session, "terminal")}
-          onOpenPane={onOpenPane}
-          onOpenSession={onOpenSession}
-          onChanged={onChanged}
-          onToast={onToast}
-        />
-        <ReadyToRead
-          runs={isLoaded ? sessions.filter((session) => isRunReady(session) && !isWaitingReport(session)) : null}
-          panes={panes.filter(isPaneReady)}
-          projects={projects}
-          onOpenRun={(session) => onOpenRun(session, "overview")}
-          onOpenPane={onOpenPane}
-          onChanged={onChanged}
-          onToast={onToast}
-        />
-        <Reminders reminders={reminders} onChanged={onChanged} />
-      </div>
-    </div>
+      </section>
+    </>
   );
 }

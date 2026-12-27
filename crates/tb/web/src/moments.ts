@@ -42,12 +42,6 @@ export function formatNextRun(seconds: number): string {
   return `${day} ${getHour(date)}`;
 }
 
-export function formatNow(): string {
-  const now = new Date();
-  const day = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", "");
-  return `${day}, ${getHour(now)}`;
-}
-
 export function getMonthStart(): string {
   const start = new Date();
   start.setDate(start.getDate() - 30);

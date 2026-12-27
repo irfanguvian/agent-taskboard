@@ -144,7 +144,9 @@ describe("paused card", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(within(await screen.findByTestId("card-5")).getByText("Vendor form"));
-    const story = within(await screen.findByTestId("detail")).getByRole("region", { name: "What Happened" });
+    const detail = await screen.findByTestId("detail");
+    await user.click(within(detail).getByRole("tab", { name: "Overview" }));
+    const story = within(detail).getByRole("region", { name: "What Happened" });
     expect(await within(story).findByText("Paused: waiting for vendor reply")).toBeInTheDocument();
     expect(within(story).getByText("Paused")).toBeInTheDocument();
   });

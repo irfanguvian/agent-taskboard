@@ -198,12 +198,12 @@ describe("split view", () => {
     expect(within(next).queryByRole("link", { name: "Open Plan" })).toBeNull();
   });
 
-  it("S3: it opens on Overview, and Terminal is one click away", async () => {
+  it("S3: it opens on Terminal, and Overview is one click away", async () => {
     const { user, detail } = await openChild(2);
-    expect(within(detail).getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    expect(within(detail).getByTestId("terminal")).not.toBeVisible();
-    await user.click(within(detail).getByRole("tab", { name: "Terminal" }));
+    expect(within(detail).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
     expect(within(detail).getByTestId("terminal")).toBeVisible();
+    await user.click(within(detail).getByRole("tab", { name: "Overview" }));
+    expect(within(detail).getByTestId("terminal")).not.toBeVisible();
     await user.click(within(detail).getByRole("tab", { name: "Details" }));
     expect(within(detail).getByTestId("copy-focus")).toBeVisible();
     expect(within(detail).getByTestId("terminal")).not.toBeVisible();
@@ -224,6 +224,7 @@ describe("split view", () => {
     const detail = await screen.findByTestId("detail");
     expect(within(detail).getByTestId("ticket-2")).toHaveTextContent("~12:00");
     expect(within(detail).getByTestId("ticket-3")).toHaveTextContent("Needs You");
+    await user.click(within(detail).getByRole("tab", { name: "Overview" }));
     const story = await within(detail).findByRole("region", { name: "What Happened" });
     await waitFor(() => expect(within(story).getAllByRole("listitem")).toHaveLength(2));
     const [newest, oldest] = within(story).getAllByRole("listitem");
