@@ -3,6 +3,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use crate::step::{self, Facts};
 use crate::{activity, audit, dispatch, results};
 use serde_json::{Value, json};
 
@@ -154,9 +155,26 @@ CREATE TABLE IF NOT EXISTS file_edits (
   at INTEGER NOT NULL,
   PRIMARY KEY (root, claude_id)
 );
+CREATE TABLE IF NOT EXISTS page_records (
+  id TEXT PRIMARY KEY,
+  path TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  group_name TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL DEFAULT 0,
+  answered_at INTEGER,
+  file_time INTEGER,
+  opened_at INTEGER,
+  kept INTEGER NOT NULL DEFAULT 0,
+  deleted_at INTEGER,
+  result TEXT,
+  answers TEXT NOT NULL DEFAULT '[]',
+  text TEXT NOT NULL DEFAULT '',
+  scripts TEXT NOT NULL DEFAULT ''
+);
 ";
 
-const ADDED_SESSION_COLUMNS: [(&str, &str); 31] = [
+const ADDED_SESSION_COLUMNS: [(&str, &str); 34] = [
     ("paused_at", "INTEGER"),
     ("pause_note", "TEXT"),
     ("reopened", "INTEGER NOT NULL DEFAULT 0"),
@@ -188,6 +206,9 @@ const ADDED_SESSION_COLUMNS: [(&str, &str); 31] = [
     ("folded_into", "INTEGER"),
     ("audit", "INTEGER NOT NULL DEFAULT 0"),
     ("report", "TEXT"),
+    ("has_changes", "INTEGER NOT NULL DEFAULT 0"),
+    ("has_review", "INTEGER NOT NULL DEFAULT 0"),
+    ("shows_page", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 const FOLD_OLD_WORKERS_SQL: &str = "UPDATE sessions SET parent_id = (SELECT MAX(id) FROM sessions WHERE first_mate = 1) WHERE job_id IS NOT NULL AND first_mate = 0 AND parent_id IS NULL";
@@ -206,7 +227,7 @@ DROP TABLE group_keepers;
 CREATE UNIQUE INDEX IF NOT EXISTS groups_by_name ON groups(name COLLATE NOCASE);
 ";
 
-const ADDED_OTHER_COLUMNS: [(&str, &str, &str); 9] = [
+const ADDED_OTHER_COLUMNS: [(&str, &str, &str); 13] = [
     ("pages", "tries", "INTEGER NOT NULL DEFAULT 0"),
     ("pages", "verdict", "INTEGER NOT NULL DEFAULT 0"),
     ("updates", "author", "TEXT NOT NULL DEFAULT 'mate'"),
@@ -216,6 +237,10 @@ const ADDED_OTHER_COLUMNS: [(&str, &str, &str); 9] = [
     ("buttons", "until_minute", "INTEGER NOT NULL DEFAULT 1320"),
     ("buttons", "days", "TEXT NOT NULL DEFAULT '1111100'"),
     ("buttons", "plan_saved_at", "INTEGER"),
+    ("own_sessions", "has_changes", "INTEGER NOT NULL DEFAULT 0"),
+    ("own_sessions", "has_review", "INTEGER NOT NULL DEFAULT 0"),
+    ("own_sessions", "shows_page", "INTEGER NOT NULL DEFAULT 0"),
+    ("own_sessions", "is_started", "INTEGER NOT NULL DEFAULT 1"),
 ];
 
 pub(crate) const STARTED_BY_BOARD_SQL: &str = "(SELECT kind FROM events WHERE session_id = sessions.id AND kind IN ('agent_started', 'linked') ORDER BY id DESC LIMIT 1) IS NOT 'linked'";
@@ -341,9 +366,10 @@ pub struct SessionRow {
     pub asleep_at: Option<i64>,
     pub active_at: Option<i64>,
     pub audit: i64,
+    pub facts: Facts,
 }
 
-pub const SESSION_COLUMNS: &str = "id, title, repo, group_id, job_id, prompt, scope, goal, done_check, phase, state, waiting_source, error, branch, worktree, workspace_id, pane_id, agent_name, created_at, started_at, ended_at, first_mate, stopped, closed, priority, last_screen, ram_mb, ram_peak_mb, eta_at, stop_phase, pending_message, orchestrator, parent_id, scratch, activity, activity_at, background, paused_at, pause_note, reopened, dispatch, held, button_id, by_itself, question, result, code, busy_since, asleep_at, active_at, audit";
+pub const SESSION_COLUMNS: &str = "id, title, repo, group_id, job_id, prompt, scope, goal, done_check, phase, state, waiting_source, error, branch, worktree, workspace_id, pane_id, agent_name, created_at, started_at, ended_at, first_mate, stopped, closed, priority, last_screen, ram_mb, ram_peak_mb, eta_at, stop_phase, pending_message, orchestrator, parent_id, scratch, activity, activity_at, background, paused_at, pause_note, reopened, dispatch, held, button_id, by_itself, question, result, code, busy_since, asleep_at, active_at, audit, has_changes, has_review, shows_page";
 
 impl SessionRow {
     pub fn from_row(row: &Row) -> rusqlite::Result<SessionRow> {
@@ -399,6 +425,11 @@ impl SessionRow {
             asleep_at: row.get(48)?,
             active_at: row.get(49)?,
             audit: row.get(50)?,
+            facts: Facts {
+                has_changes: row.get(51)?,
+                has_review: row.get(52)?,
+                shows_page: row.get(53)?,
+            },
         })
     }
 
@@ -780,6 +811,7 @@ fn session_json_in(
         },
         "held": row.held == NOT_SENT || row.held == BEING_SENT,
         "run_state": dispatch::run_state(row, is_waiting),
+        "step": step::step_of_run(row, is_waiting),
         "quick": question.as_ref().map(|asked| asked.quick.clone()).unwrap_or_default(),
         "question": question.map(|asked| asked.text),
         "verdict": results::stored_result(row.result.as_deref()),

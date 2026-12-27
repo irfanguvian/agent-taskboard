@@ -8,6 +8,7 @@ use crate::core::{Fail, Outcome};
 use crate::dispatch::{is_resting, question};
 use crate::herdr::{Herdr, StartOutcome};
 use crate::results::Question;
+use crate::step::NEW_RUN_ROUND_SQL;
 use crate::store::{self, SessionRow, WAKING};
 
 const PROMPT_TRIES: u32 = 10;
@@ -116,7 +117,7 @@ impl App {
     ) -> Outcome<()> {
         if row.dispatch && row.phase == "working" {
             connection.execute(
-                "UPDATE sessions SET state = 'working', active_at = ?1, result = NULL, busy_since = NULL, code = 0, by_itself = by_itself AND (?3 OR audit != 0) WHERE id = ?2",
+                &format!("UPDATE sessions SET state = 'working', active_at = ?1, result = NULL, {NEW_RUN_ROUND_SQL}, busy_since = NULL, code = 0, by_itself = by_itself AND (?3 OR audit != 0) WHERE id = ?2"),
                 params![self.now(), row.id, is_picked],
             )?;
             return self.set_waiting(connection, row, None);
@@ -133,7 +134,7 @@ impl App {
         if outcome.is_err() {
             self.with_db(|connection| {
                 connection.execute(
-                    "UPDATE sessions SET held = 0, asleep_at = NULL, state = 'gone', result = NULL WHERE id = ?1 AND held = ?2",
+                    &format!("UPDATE sessions SET held = 0, asleep_at = NULL, state = 'gone', result = NULL, {NEW_RUN_ROUND_SQL} WHERE id = ?1 AND held = ?2"),
                     params![row.id, WAKING],
                 )?;
                 Ok(())
@@ -194,7 +195,7 @@ impl App {
             .await?;
         self.with_db(|connection| {
             connection.execute(
-                "UPDATE sessions SET held = 0, asleep_at = NULL, state = 'working', active_at = ?1, result = NULL, busy_since = NULL, code = 0, error = NULL WHERE id = ?2 AND held = ?3",
+                &format!("UPDATE sessions SET held = 0, asleep_at = NULL, state = 'working', active_at = ?1, result = NULL, {NEW_RUN_ROUND_SQL}, busy_since = NULL, code = 0, error = NULL WHERE id = ?2 AND held = ?3"),
                 params![self.now(), row.id, WAKING],
             )?;
             store::add_event(connection, row.id, "restarted", "", self.now())?;
@@ -221,7 +222,7 @@ impl App {
         self.with_db(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let changed_rows = transaction.execute(
-                "UPDATE sessions SET phase = 'backlog', held = 0, closed = 1, asleep_at = NULL, state = NULL, result = NULL, busy_since = NULL, code = 0, error = NULL, pending_message = ?1 WHERE id = ?2 AND held = ?3",
+                &format!("UPDATE sessions SET phase = 'backlog', held = 0, closed = 1, asleep_at = NULL, state = NULL, result = NULL, {NEW_RUN_ROUND_SQL}, busy_since = NULL, code = 0, error = NULL, pending_message = ?1 WHERE id = ?2 AND held = ?3"),
                 params![words, row.id, WAKING],
             )?;
             if changed_rows == 0 {

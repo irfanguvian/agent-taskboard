@@ -17,6 +17,7 @@ use crate::buttons::ButtonBody;
 use crate::core::{Fail, NewJob, NewSession, SessionList};
 use crate::notes::NextItem;
 use crate::settings::ChosenModel;
+use crate::stale::PageId;
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
@@ -181,6 +182,7 @@ pub fn router(app: App) -> Router {
         .route("/api/history", get(history))
         .route("/api/history/delete", post(delete_history))
         .route("/api/herdr", get(herdr_panes))
+        .route("/api/find", get(find))
         .route("/api/skills", get(skills))
         .route("/api/folders", get(folders))
         .route("/api/herdr/send", post(send_to_herdr_pane))
@@ -199,6 +201,8 @@ pub fn router(app: App) -> Router {
         .route("/api/jobs", get(jobs).post(create_job))
         .route("/api/jobs/{id}", get(job))
         .route("/api/pages", get(pages))
+        .route("/api/pages/keep", post(keep_page))
+        .route("/api/pages/of", get(agent_pages))
         .route("/api/pages/{id}", get(page))
         .route("/api/pages/{id}/open", get(open_page))
         .route("/api/lavish/{key}", get(outside_page))
@@ -873,31 +877,73 @@ async fn pages(State(app): State<App>) -> Reply {
     Ok(Json(list))
 }
 
-async fn first_readable_page(files: Vec<std::path::PathBuf>) -> Result<Response, Fail> {
+#[derive(Deserialize)]
+struct AgentQuery {
+    session: Option<i64>,
+    pane: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FindQuery {
+    #[serde(default)]
+    q: String,
+}
+
+async fn find(State(app): State<App>, Query(query): Query<FindQuery>) -> Reply {
+    aside(move || app.find(&query.q)).await
+}
+
+#[derive(Deserialize)]
+struct KeepBody {
+    id: String,
+    keep: bool,
+}
+
+async fn agent_pages(State(app): State<App>, Query(query): Query<AgentQuery>) -> Reply {
+    aside(move || app.pages_of(query.session, query.pane.as_deref())).await
+}
+
+async fn keep_page(State(app): State<App>, Json(body): Json<KeepBody>) -> Reply {
+    app.keep_page(&body.id, body.keep)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+fn page_response(bytes: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn page_or_its_words(
+    app: &App,
+    id: &PageId,
+    files: Vec<std::path::PathBuf>,
+) -> Result<Response, Fail> {
     for file in files {
         if let Ok(bytes) = tokio::fs::read(&file).await {
-            return Ok((
-                [
-                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                    (header::CACHE_CONTROL, "no-store"),
-                    (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts"),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                    (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
-                ],
-                bytes,
-            )
-                .into_response());
+            app.note_page_opened(id);
+            return Ok(page_response(bytes));
         }
     }
-    Err(Fail::NotFound)
+    Ok(page_response(app.text_page(id)?.into_bytes()))
 }
 
 async fn page(State(app): State<App>, Path(id): Path<i64>) -> Result<Response, Fail> {
-    first_readable_page(app.page_files(id)?).await
+    let files = app.page_files(id)?;
+    page_or_its_words(&app, &PageId::Board(id), files).await
 }
 
 async fn outside_page(State(app): State<App>, Path(key): Path<String>) -> Result<Response, Fail> {
-    first_readable_page(vec![app.outside_page_file(&key)?]).await
+    let file = app.outside_page_file(&key)?;
+    page_or_its_words(&app, &PageId::Outside(key), vec![file]).await
 }
 
 async fn open_page(State(app): State<App>, Path(id): Path<i64>) -> Result<Redirect, Fail> {

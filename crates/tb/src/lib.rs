@@ -11,6 +11,7 @@ pub mod cli;
 mod control;
 pub mod core;
 mod dispatch;
+mod find;
 mod folders;
 mod groups;
 pub mod guess;
@@ -32,10 +33,13 @@ mod settings;
 mod shell;
 mod skills;
 mod sleep;
+mod stale;
+mod step;
 pub mod store;
 pub mod system;
 pub mod terminal;
 mod timeline;
+mod words;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -66,6 +70,8 @@ pub struct Config {
     pub guess_wait: std::time::Duration,
     pub launch_window: std::time::Duration,
     pub ram_wait_step: std::time::Duration,
+    pub stale_secs: i64,
+    pub first_tidy_secs: i64,
     pub wake: Arc<dyn system::WakeProbe>,
 }
 
@@ -95,6 +101,8 @@ impl Config {
             guess_wait: std::time::Duration::from_secs(8),
             launch_window: std::time::Duration::from_secs(4),
             ram_wait_step: std::time::Duration::from_secs(5),
+            stale_secs: 7 * 86_400,
+            first_tidy_secs: 86_400,
             wake: Arc::new(system::AlwaysAwake),
         }
     }
@@ -155,6 +163,7 @@ impl App {
         std::fs::create_dir_all(&config.data_dir)?;
         let connection = store::open(&config.db_path)?;
         dispatch::settle_runs_of_last_time(&connection, deps.clock.now())?;
+        stale::set_first_cleanup(&connection, deps.clock.now() + config.first_tidy_secs)?;
         let (changed, _) = tokio::sync::broadcast::channel(64);
         Ok(App {
             inner: Arc::new(Inner {

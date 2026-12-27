@@ -212,6 +212,13 @@ pub(crate) fn read_result(message: &str) -> TurnResult {
     }
 }
 
+pub(crate) fn verdict_line(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(plain).filter(|line| !line.is_empty());
+    let rest = lines.find_map(|line| Some(after_label(&line, VERDICT_LINE)?.to_string()))?;
+    let shown = if rest.is_empty() { lines.next()? } else { rest };
+    Some(cut(&shown))
+}
+
 pub(crate) fn question_at_end(message: &str, result: &TurnResult) -> Option<Question> {
     if result.word.as_deref() == Some("BLOCKED") {
         let need = result.needs.as_ref().unwrap_or(&result.text);
@@ -334,7 +341,7 @@ fn conversation_file(history_file: &Path, folder: &str, claude_id: &str) -> Opti
     Some(folder.join(format!("{claude_id}.jsonl")))
 }
 
-fn moment_of(text: &str) -> Option<i64> {
+pub(crate) fn moment_of(text: &str) -> Option<i64> {
     let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
     let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
     let (hours, minutes, seconds) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);

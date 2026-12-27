@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -12,15 +12,53 @@ use serde_json::{Value, json};
 use crate::App;
 use crate::activity::WAITING_SHOWN_SQL;
 use crate::core::{Fail, Outcome};
+use crate::results::moment_of;
+use crate::stale::{PageId, talks_of};
 
 const MOST_EXPORTS_PER_PASS: usize = 10;
 const TITLE_BYTES: u64 = 64 * 1024;
 const MOST_TITLE_LETTERS: usize = 160;
 const MOST_ENTITY_LETTERS: usize = 10;
+const TYPED_SIGNS: [(&str, char); 32] = [
+    ("ldquo", '“'),
+    ("rdquo", '”'),
+    ("lsquo", '‘'),
+    ("rsquo", '’'),
+    ("laquo", '«'),
+    ("raquo", '»'),
+    ("mdash", '—'),
+    ("ndash", '–'),
+    ("hellip", '…'),
+    ("bull", '•'),
+    ("middot", '·'),
+    ("rarr", '→'),
+    ("larr", '←'),
+    ("uarr", '↑'),
+    ("darr", '↓'),
+    ("harr", '↔'),
+    ("rArr", '⇒'),
+    ("times", '×'),
+    ("divide", '÷'),
+    ("minus", '−'),
+    ("plusmn", '±'),
+    ("asymp", '≈'),
+    ("le", '≤'),
+    ("ge", '≥'),
+    ("ne", '≠'),
+    ("deg", '°'),
+    ("check", '✓'),
+    ("copy", '©'),
+    ("reg", '®'),
+    ("trade", '™'),
+    ("euro", '€'),
+    ("pound", '£'),
+];
 const LAVISH_KEY_LETTERS: usize = 16;
 const PRIVATE_FOLDERS: [&str; 3] = ["Documents", "Desktop", "Downloads"];
 const WORKTREES_PART: &str = "/.herdr/worktrees/";
 const OTHER_GROUP: &str = "Other";
+const HAS_ANSWERS_FOR_THE_AGENT: &str = "feedback";
+const TOLD_KINDS: [&str; 2] = ["verdict", "plan"];
 
 #[derive(Deserialize)]
 struct LavishState {
@@ -35,11 +73,21 @@ struct LavishEntry {
     file: String,
     url: Option<String>,
     status: Option<String>,
+    chat: Option<Vec<ChatLine>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ChatLine {
+    role: Value,
+    at: Value,
 }
 
 pub(crate) struct LavishPage {
-    key: String,
-    file: String,
+    pub(crate) key: String,
+    pub(crate) file: String,
+    pub(crate) answered_at: Option<i64>,
+    pub(crate) waits_for_agent: bool,
     answer_url: Option<String>,
 }
 
@@ -67,28 +115,42 @@ enum CopyResult {
     Failed,
 }
 
-struct BoardPage {
-    id: i64,
-    path: String,
-    saved_path: Option<String>,
+pub(crate) struct BoardPage {
+    pub(crate) id: i64,
+    pub(crate) path: String,
+    pub(crate) saved_path: Option<String>,
     verdict: bool,
-    touched_at: i64,
+    pub(crate) touched_at: i64,
     session_id: i64,
     session_title: String,
-    group: String,
+    pub(crate) group: String,
     session_waits_on_page: bool,
+    pub(crate) is_session_done: bool,
 }
 
-struct KnownFolder {
+impl BoardPage {
+    pub(crate) fn kind(&self) -> &'static str {
+        if self.verdict { "verdict" } else { "plan" }
+    }
+}
+
+pub(crate) struct KnownFolder {
     path: String,
     group: String,
 }
 
-fn is_lavish_key(text: &str) -> bool {
+pub(crate) fn is_lavish_key(text: &str) -> bool {
     text.len() == LAVISH_KEY_LETTERS
         && text
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn kind_in_name(file: &str) -> &'static str {
+    let name = file.rsplit('/').next().unwrap_or(file).to_lowercase();
+    let words: Vec<&str> = name.split(|sign: char| !sign.is_alphabetic()).collect();
+    let told = TOLD_KINDS.into_iter().find(|kind| words.contains(kind));
+    told.unwrap_or("page")
 }
 
 fn is_lavish_url(url: &str) -> bool {
@@ -113,7 +175,14 @@ fn usable_lavish_page(entry: LavishEntry) -> Option<LavishPage> {
         return None;
     }
     let is_open = entry.status.as_deref() != Some("ended");
+    let chat = entry.chat.unwrap_or_default();
     Some(LavishPage {
+        answered_at: chat
+            .iter()
+            .filter(|line| line.role == "user")
+            .filter_map(|line| moment_of(line.at.as_str()?))
+            .max(),
+        waits_for_agent: entry.status.as_deref() == Some(HAS_ANSWERS_FOR_THE_AGENT),
         answer_url: entry.url.filter(|url| is_open && is_lavish_url(url)),
         key: entry.key,
         file: entry.file,
@@ -132,14 +201,14 @@ fn read_lavish_state(state: &Path) -> Option<Vec<LavishPage>> {
     )
 }
 
-fn path_without_private(path: &str) -> &str {
+pub(crate) fn path_without_private(path: &str) -> &str {
     match path.strip_prefix("/private") {
         Some(rest) if rest.starts_with("/tmp/") || rest.starts_with("/var/") => rest,
         _ => path,
     }
 }
 
-fn regular_file_time(path: &Path) -> std::io::Result<Option<SystemTime>> {
+pub(crate) fn regular_file_time(path: &Path) -> std::io::Result<Option<SystemTime>> {
     match fs::symlink_metadata(path) {
         Ok(found) if found.is_file() => Ok(Some(found.modified()?)),
         Ok(_) => Ok(None),
@@ -148,6 +217,11 @@ fn regular_file_time(path: &Path) -> std::io::Result<Option<SystemTime>> {
         }
         Err(error) => Err(error),
     }
+}
+
+pub(crate) fn seconds_of(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
 }
 
 fn set_file_time(path: &Path, time: SystemTime) -> std::io::Result<()> {
@@ -166,7 +240,10 @@ fn entity_letter(name: &str) -> Option<char> {
         "apos" => '\'',
         "nbsp" => ' ',
         _ => {
-            let number = name.strip_prefix('#')?;
+            let Some(number) = name.strip_prefix('#') else {
+                let found = TYPED_SIGNS.iter().find(|(typed, _)| *typed == name)?;
+                return Some(found.1);
+            };
             let code = match number.strip_prefix(['x', 'X']) {
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => number.parse().ok()?,
@@ -177,15 +254,16 @@ fn entity_letter(name: &str) -> Option<char> {
     Some(if letter.is_control() { ' ' } else { letter })
 }
 
-fn decode_entities(text: &str) -> String {
+pub(crate) fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('&') {
         out.push_str(before);
         let decoded = after
-            .split_once(';')
-            .filter(|(name, _)| name.len() <= MOST_ENTITY_LETTERS)
-            .and_then(|(name, tail)| Some((entity_letter(name)?, tail)));
+            .bytes()
+            .take(MOST_ENTITY_LETTERS + 1)
+            .position(|byte| byte == b';')
+            .and_then(|end| Some((entity_letter(&after[..end])?, &after[end + 1..])));
         match decoded {
             Some((letter, tail)) => {
                 out.push(letter);
@@ -205,16 +283,24 @@ fn first_title_letters(text: &str) -> String {
     text.chars().take(MOST_TITLE_LETTERS).collect()
 }
 
+pub(crate) fn clean_title(html: &str) -> Option<String> {
+    let words: Vec<String> = decode_entities(html)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    (!words.is_empty()).then(|| first_title_letters(&words.join(" ")))
+}
+
+pub(crate) fn file_name_title(path: &str) -> String {
+    first_title_letters(path.rsplit_once('/').map_or(path, |(_, name)| name))
+}
+
 fn title_in(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
     let tag = lower.find("<title")?;
     let start = tag + lower[tag..].find('>')? + 1;
     let end = start + lower[start..].find("</title")?;
-    let words: Vec<String> = decode_entities(&html[start..end])
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    (!words.is_empty()).then(|| first_title_letters(&words.join(" ")))
+    clean_title(&html[start..end])
 }
 
 fn read_title(file: &Path) -> std::io::Result<Option<String>> {
@@ -225,7 +311,7 @@ fn read_title(file: &Path) -> std::io::Result<Option<String>> {
     Ok(title_in(&String::from_utf8_lossy(&head)))
 }
 
-fn group_of_path(path: &str, folders: &[KnownFolder]) -> String {
+pub(crate) fn group_of_path(path: &str, folders: &[KnownFolder]) -> String {
     let worktree_name = path
         .split_once(WORKTREES_PART)
         .and_then(|(_, rest)| rest.split_once('/'))
@@ -247,9 +333,9 @@ fn group_of_path(path: &str, folders: &[KnownFolder]) -> String {
         .map_or_else(|| OTHER_GROUP.to_string(), |folder| folder.group.clone())
 }
 
-fn board_pages(connection: &Connection) -> Outcome<Vec<BoardPage>> {
+pub(crate) fn board_pages(connection: &Connection) -> Outcome<Vec<BoardPage>> {
     let mut statement = connection.prepare(&format!(
-        "SELECT pages.id, pages.path, CASE WHEN pages.state = 'saved' THEN pages.saved_path END, pages.verdict, pages.touched_at, sessions.id, sessions.title, groups.name, (waiting_source = 'page' AND {WAITING_SHOWN_SQL})
+        "SELECT pages.id, pages.path, CASE WHEN pages.state = 'saved' THEN pages.saved_path END, pages.verdict, pages.touched_at, sessions.id, sessions.title, groups.name, (waiting_source = 'page' AND {WAITING_SHOWN_SQL}), sessions.phase = 'done'
          FROM pages JOIN sessions ON sessions.id = pages.session_id JOIN groups ON groups.id = sessions.group_id
          ORDER BY pages.touched_at DESC, pages.id DESC"
     ))?;
@@ -265,13 +351,14 @@ fn board_pages(connection: &Connection) -> Outcome<Vec<BoardPage>> {
                 session_title: row.get(6)?,
                 group: row.get(7)?,
                 session_waits_on_page: row.get(8)?,
+                is_session_done: row.get(9)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(pages)
 }
 
-fn known_folders(connection: &Connection) -> Outcome<Vec<KnownFolder>> {
+pub(crate) fn known_folders(connection: &Connection) -> Outcome<Vec<KnownFolder>> {
     let mut statement = connection.prepare(
         "SELECT folders.path, groups.name FROM folders JOIN groups ON groups.id = folders.group_id ORDER BY folders.id",
     )?;
@@ -287,15 +374,15 @@ fn known_folders(connection: &Connection) -> Outcome<Vec<KnownFolder>> {
 }
 
 impl App {
-    fn pages_folder(&self) -> PathBuf {
+    pub(crate) fn pages_folder(&self) -> PathBuf {
         self.inner.config.data_dir.join("pages")
     }
 
-    fn board_copy(&self, id: i64) -> PathBuf {
+    pub(crate) fn board_copy(&self, id: i64) -> PathBuf {
         self.pages_folder().join(format!("{id}.html"))
     }
 
-    fn outside_copy(&self, key: &str) -> PathBuf {
+    pub(crate) fn outside_copy(&self, key: &str) -> PathBuf {
         self.pages_folder()
             .join("lavish")
             .join(format!("{key}.html"))
@@ -497,31 +584,24 @@ impl App {
         })
     }
 
-    pub(crate) fn forget_page_copies(&self, pages: &[(i64, String)], lavish: &[LavishPage]) {
+    pub(crate) fn forget_page_copies(&self, pages: &[(i64, String)], outside: &BTreeSet<String>) {
         for (id, _) in pages {
             let _ = fs::remove_file(self.board_copy(*id));
         }
-        let paths: HashSet<&str> = pages
-            .iter()
-            .map(|(_, path)| path_without_private(path))
-            .collect();
-        for page in lavish
-            .iter()
-            .filter(|page| paths.contains(path_without_private(&page.file)))
-        {
-            let _ = fs::remove_file(self.outside_copy(&page.key));
-            if let Err(error) = self.mark_deleted(&page.key) {
-                eprintln!("tb: marking page {} as deleted failed: {error}", page.key);
+        for key in outside {
+            let _ = fs::remove_file(self.outside_copy(key));
+            if let Err(error) = self.mark_deleted(key, SystemTime::now()) {
+                eprintln!("tb: marking page {key} as deleted failed: {error}");
             }
         }
     }
 
-    fn mark_deleted(&self, key: &str) -> std::io::Result<()> {
+    pub(crate) fn mark_deleted(&self, key: &str, time: SystemTime) -> std::io::Result<()> {
         let mark = self.deleted_mark(key);
         if let Some(folder) = mark.parent() {
             fs::create_dir_all(folder)?;
         }
-        fs::File::create(mark)?.set_modified(SystemTime::now())
+        fs::File::create(mark)?.set_modified(time)
     }
 
     fn page_title(&self, path: &str, copy: &Path) -> String {
@@ -534,15 +614,25 @@ impl App {
             vec![source, copy]
         };
         let title = files.into_iter().find_map(|file| read_title(file).ok()?);
-        title.unwrap_or_else(|| {
-            first_title_letters(path.rsplit_once('/').map_or(path, |(_, name)| name))
-        })
+        title.unwrap_or_else(|| file_name_title(path))
     }
 
     pub fn page_list(&self) -> Outcome<Value> {
+        let pages = self.listed_pages(|_, _| true)?;
+        Ok(pages.into_iter().map(|(_, page)| page).collect())
+    }
+
+    fn listed_pages(
+        &self,
+        is_wanted: impl Fn(Option<i64>, &str) -> bool,
+    ) -> Outcome<Vec<(String, Value)>> {
         let lavish = self.lavish_pages();
-        let (board, folders) =
-            self.with_db(|connection| Ok((board_pages(connection)?, known_folders(connection)?)))?;
+        let (board, shelf) = self.with_db(|connection| {
+            let board = board_pages(connection)?;
+            let folders = known_folders(connection)?;
+            let shelf = self.shelf(connection, &board, folders, &lavish)?;
+            Ok((board, shelf))
+        })?;
         let answer_urls: HashMap<&str, &String> = lavish
             .iter()
             .filter_map(|page| Some((path_without_private(&page.file), page.answer_url.as_ref()?)))
@@ -551,6 +641,9 @@ impl App {
         let mut waiting_sessions = HashSet::new();
         let mut list = Vec::new();
         for page in &board {
+            if !is_wanted(Some(page.session_id), &page.path) {
+                continue;
+            }
             let waiting = page.session_waits_on_page && waiting_sessions.insert(page.session_id);
             let file = path_without_private(&page.path);
             if !listed_paths.insert(file) {
@@ -560,47 +653,97 @@ impl App {
                 .saved_path
                 .as_ref()
                 .map_or_else(|| self.board_copy(page.id), PathBuf::from);
-            list.push(json!({
-                "id": format!("p{}", page.id),
-                "title": self.page_title(&page.path, &copy),
-                "kind": if page.verdict { "verdict" } else { "plan" },
-                "state": if page.saved_path.is_some() { "saved" } else { "live" },
+            let id = PageId::Board(page.id);
+            let copy_time = regular_file_time(&copy);
+            let words = shelf
+                .words_left(&id, &copy_time)
+                .filter(|_| page.saved_path.is_some());
+            let known_title = match words {
+                Some(words) => Some(words.title.as_str()),
+                None => shelf
+                    .title_of(&id, &copy_time)
+                    .filter(|_| page.is_session_done),
+            };
+            let mut listed = json!({
+                "id": id.name(),
+                "title": known_title.map_or_else(|| self.page_title(&page.path, &copy), str::to_string),
+                "kind": page.kind(),
+                "state": match page.saved_path {
+                    _ if words.is_some() => "text",
+                    Some(_) => "saved",
+                    None => "live",
+                },
                 "waiting": waiting,
                 "at": page.touched_at,
                 "group": page.group,
                 "session_id": page.session_id,
                 "session_title": page.session_title,
-                "url": format!("/api/pages/{}", page.id),
-                "answer_url": answer_urls.get(file),
-            }));
+                "url": id.url(),
+                "answer_url": answer_urls.get(file).filter(|_| words.is_none()),
+            });
+            shelf.add_age(&id, &copy_time, &mut listed);
+            list.push((page.path.clone(), listed));
         }
         for page in lavish.iter() {
-            if listed_paths.contains(path_without_private(&page.file)) {
+            let is_listed = listed_paths.contains(path_without_private(&page.file));
+            if is_listed || !is_wanted(None, &page.file) {
                 continue;
             }
             let copy = self.outside_copy(&page.key);
-            let Ok(Some(time)) = regular_file_time(&copy) else {
+            let copy_time = regular_file_time(&copy);
+            let Ok(Some(time)) = copy_time else {
                 continue;
             };
-            let at = time
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs() as i64);
-            list.push(json!({
-                "id": format!("l{}", page.key),
-                "title": self.page_title(&page.file, &copy),
+            let id = PageId::Outside(page.key.clone());
+            let known_title = shelf.title_of(&id, &copy_time);
+            let mut listed = json!({
+                "id": id.name(),
+                "title": known_title.map_or_else(|| self.page_title(&page.file, &copy), str::to_string),
                 "kind": "page",
                 "state": "saved",
                 "waiting": false,
-                "at": at,
-                "group": group_of_path(&page.file, &folders),
+                "at": seconds_of(time),
+                "group": shelf.group_of(&id),
                 "session_id": null,
                 "session_title": null,
-                "url": format!("/api/lavish/{}", page.key),
+                "url": id.url(),
                 "answer_url": page.answer_url,
-            }));
+            });
+            shelf.add_age(&id, &copy_time, &mut listed);
+            list.push((page.file.clone(), listed));
         }
-        list.sort_by_key(|page| std::cmp::Reverse(page["at"].as_i64()));
-        Ok(json!(list))
+        let records = self.outside_records(&shelf, &listed_paths);
+        list.extend(
+            records
+                .into_iter()
+                .filter(|(file, _)| is_wanted(None, file)),
+        );
+        list.sort_by_key(|(_, page)| std::cmp::Reverse(page["at"].as_i64()));
+        Ok(list)
+    }
+
+    pub fn pages_of(&self, session: Option<i64>, pane: Option<&str>) -> Outcome<Value> {
+        let talks = self.with_db(|connection| talks_of(connection, session, pane))?;
+        let listed = self.listed_pages(|shown_by, file| {
+            let is_shown = shown_by.is_some() && shown_by == session;
+            is_shown || talks.iter().any(|talk| file.contains(talk.as_str()))
+        })?;
+        let pages: Vec<Value> = listed
+            .into_iter()
+            .map(|(file, mut page)| {
+                if page["session_id"].is_null() {
+                    page["kind"] = json!(kind_in_name(&file));
+                }
+                page
+            })
+            .collect();
+        let mut shown: Vec<&Value> = TOLD_KINDS
+            .iter()
+            .filter_map(|kind| pages.iter().find(|page| page["kind"] == *kind))
+            .collect();
+        let newest = pages.first();
+        shown.extend(newest.filter(|newest| shown.iter().all(|page| page["id"] != newest["id"])));
+        Ok(json!(shown))
     }
 
     pub fn page_files(&self, id: i64) -> Outcome<Vec<PathBuf>> {

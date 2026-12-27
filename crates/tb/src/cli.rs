@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::herdr::CliHerdr;
+use crate::history::one_line;
 use crate::store::shell_quote;
 use crate::system::{Clock, LavishCli, MacMemory, MacNotifier, SystemClock};
 use crate::{App, Config, Deps};
@@ -1087,6 +1088,56 @@ fn command_next(args: &[String]) -> Step<String> {
     })
 }
 
+fn web_text(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+fn found_line(hit: &Value, offset_secs: i64) -> String {
+    let field = |name: &str| hit[name].as_str().map(one_line).unwrap_or_default();
+    let mut parts = vec![
+        date_text_after_days(hit["at"].as_i64().unwrap_or(0), offset_secs, 0),
+        field("group"),
+        format!("{} {}", field("kind"), field("id")),
+        field("title"),
+        field("text"),
+    ];
+    parts.extend(
+        hit["url"]
+            .as_str()
+            .map(|url| format!("{}{url}", base_url())),
+    );
+    parts.join("\t")
+}
+
+fn command_find(args: &[String]) -> Step<String> {
+    let words = args.join(" ");
+    if words.trim().is_empty() {
+        return Err(fail(2, "usage: tb find <words>"));
+    }
+    let path = format!("/api/find?q={}", web_text(&words));
+    let found = expect_ok("GET", &path, None, "find")?;
+    let offset_secs = local_offset_secs();
+    let lines: Vec<String> = found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|hit| found_line(hit, offset_secs))
+        .collect();
+    Ok(if lines.is_empty() {
+        "Nothing found".to_string()
+    } else {
+        lines.join("\n")
+    })
+}
+
 fn command_open() -> Step<String> {
     let url = base_url();
     std::process::Command::new("open")
@@ -1256,6 +1307,7 @@ const USAGE: &str = "usage:
   tb job --file <job.json>            parts: [{title, scope, goal, done_check}]
   tb list [--group ID] | tb status
   tb send <id> <text> | tb done <id> | tb read <id> [--lines N]
+  tb find <words>                     pages and agents with all these words, newest first
   tb mate                             start (or show) the First mate
   tb priority <id> top|up|down | tb priority --group <id> top|up|down
   tb stop <id> | tb stop --all | tb resume <id> | tb resume --all
@@ -1328,6 +1380,7 @@ pub fn main(args: Vec<String>) -> i32 {
         Some("update") => print(command_update(rest)),
         Some("next") => print(command_next(rest)),
         Some("read") => print(command_read(rest)),
+        Some("find") => print(command_find(rest)),
         Some("help") | Some("--help") | Some("-h") => {
             println!("{USAGE}");
             0

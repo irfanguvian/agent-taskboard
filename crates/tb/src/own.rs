@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
 use crate::App;
@@ -11,13 +11,19 @@ use crate::core::{Fail, Outcome};
 use crate::dispatch::UNKNOWN_QUESTION;
 use crate::herdr::{AgentState, HerdrPane};
 use crate::results::{self, Question};
+use crate::step::{self, Facts, NEW_OWN_ROUND_SQL, Turn};
 use crate::system::ProcessRow;
 
 const BOX_SETTLE_SECS: i64 = 5;
 const MEASURE_EVERY_SECS: i64 = 15;
 const RAM_STEP_MB: i64 = 20;
 
+const OWN_COLUMNS: &str = "pane, question, waiting_at, result, is_busy, read_at, claude_id, is_started, has_changes, has_review, shows_page";
+
 pub(crate) struct OwnSession {
+    claude_id: String,
+    is_started: bool,
+    facts: Facts,
     question: Option<Question>,
     waiting_at: Option<i64>,
     result: Option<String>,
@@ -37,21 +43,119 @@ pub(crate) struct OwnSizes {
     by_pane: HashMap<String, OwnSize>,
 }
 
-fn own_sessions(connection: &Connection) -> Outcome<HashMap<String, OwnSession>> {
-    let mut statement = connection
-        .prepare("SELECT pane, question, waiting_at, result, is_busy, read_at FROM own_sessions")?;
-    let rows = statement.query_map([], |row| {
+impl OwnSession {
+    fn from_row(row: &Row) -> rusqlite::Result<OwnSession> {
         let question: Option<String> = row.get(1)?;
-        let own = OwnSession {
+        Ok(OwnSession {
             question: Question::read(question.as_deref()),
             waiting_at: row.get(2)?,
             result: row.get(3)?,
             is_busy: row.get(4)?,
             is_read: row.get::<_, Option<i64>>(5)?.is_some(),
-        };
-        Ok((row.get(0)?, own))
-    })?;
+            claude_id: row.get(6)?,
+            is_started: row.get(7)?,
+            facts: Facts {
+                has_changes: row.get(8)?,
+                has_review: row.get(9)?,
+                shows_page: row.get(10)?,
+            },
+        })
+    }
+
+    fn turn(&self) -> Turn {
+        let has_open_box = self.question.as_ref().is_some_and(Question::has_open_box);
+        Turn {
+            has_ended: self.result.is_some()
+                || self.is_busy
+                || (self.question.is_some() && !has_open_box),
+            is_finished: self.result.is_some() && self.question.is_none(),
+        }
+    }
+}
+
+fn own_sessions(connection: &Connection) -> Outcome<HashMap<String, OwnSession>> {
+    let mut statement = connection.prepare(&format!("SELECT {OWN_COLUMNS} FROM own_sessions"))?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, OwnSession::from_row(row)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn own_session_in(connection: &Connection, pane: &str) -> Outcome<Option<OwnSession>> {
+    Ok(connection
+        .query_row(
+            &format!("SELECT {OWN_COLUMNS} FROM own_sessions WHERE pane = ?1"),
+            params![pane],
+            OwnSession::from_row,
+        )
+        .optional()?)
+}
+
+fn is_started_after(before: bool, call: &HookCall) -> bool {
+    match call.name() {
+        _ if step::starts_at_zero(call) => false,
+        "SessionStart" if call.is_compact() => before,
+        "SessionStart" | "UserPromptSubmit" | "PreToolUse" => true,
+        _ => before,
+    }
+}
+
+fn note_own_facts(
+    connection: &Connection,
+    call: &HookCall,
+    before: Option<&OwnSession>,
+) -> Outcome<bool> {
+    let known = before.map(|own| own.facts).unwrap_or_default();
+    let was_started = before.is_none_or(|own| own.is_started);
+    let is_other_talk = call.event["source"] == "resume"
+        && before.is_some_and(|own| own.claude_id != call.claude_id());
+    let kept = if is_other_talk {
+        Facts::default()
+    } else {
+        known
+    };
+    let turn = before.map(OwnSession::turn).unwrap_or_default();
+    let facts = step::facts_after(kept, call, turn);
+    let is_started = is_started_after(was_started, call);
+    if facts == known && is_started == was_started {
+        return Ok(false);
+    }
+    connection.execute(
+        "INSERT INTO own_sessions (pane, claude_id, is_started, has_changes, has_review, shows_page) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(pane) DO UPDATE SET is_started = excluded.is_started, has_changes = excluded.has_changes, has_review = excluded.has_review, shows_page = excluded.shows_page",
+        params![
+            call.pane,
+            call.claude_id(),
+            is_started,
+            facts.has_changes,
+            facts.has_review,
+            facts.shows_page
+        ],
+    )?;
+    let asks = before.is_some_and(|own| own.question.is_some());
+    Ok(step::is_new_step(known, facts, asks))
+}
+
+fn is_idle(state: AgentState) -> bool {
+    matches!(state, AgentState::Idle | AgentState::Done)
+}
+
+fn step_of_pane(pane: &HerdrPane, own: Option<&OwnSession>, asks: bool) -> Option<&'static str> {
+    let facts = own.map(|own| own.facts).unwrap_or_default();
+    if pane.state == AgentState::Unknown && !own.is_some_and(|own| own.is_started) {
+        return None;
+    }
+    if asks || !is_idle(pane.state) {
+        return Some(step::step_of_work(facts, asks));
+    }
+    let Some(own) = own.filter(|own| !own.claude_id.is_empty()) else {
+        return Some("final");
+    };
+    if !own.is_started {
+        return None;
+    }
+    if own.result.is_some() || is_unread(pane, Some(own)) {
+        return Some("final");
+    }
+    Some(step::step_of_work(facts, asks))
 }
 
 fn is_unread(pane: &HerdrPane, own: Option<&OwnSession>) -> bool {
@@ -133,6 +237,15 @@ impl App {
         if call.claude_id().is_empty() {
             return Ok(false);
         }
+        let before = own_session_in(connection, call.pane)?;
+        let transaction = connection.unchecked_transaction()?;
+        let is_new_turn = self.note_own_turn(&transaction, call)?;
+        let is_new_step = note_own_facts(&transaction, call, before.as_ref())?;
+        transaction.commit()?;
+        Ok(is_new_turn || is_new_step)
+    }
+
+    fn note_own_turn(&self, connection: &Connection, call: &HookCall) -> Outcome<bool> {
         let event = call.event;
         let is_question_tool = call.tool() == "AskUserQuestion";
         match call.name() {
@@ -143,6 +256,7 @@ impl App {
             "PostToolUse" if is_question_tool => {
                 self.save_own_event(connection, call, None, None, false)
             }
+            "SessionStart" if call.is_compact() => Ok(false),
             "UserPromptSubmit" | "SessionStart" => {
                 self.save_own_event(connection, call, None, None, false)
             }
@@ -181,7 +295,6 @@ impl App {
                 .collect();
             json!(names).to_string()
         };
-        let is_quiet = |state| matches!(state, AgentState::Idle | AgentState::Done);
         let is_busy = |state| matches!(state, AgentState::Working | AgentState::Blocked);
         let mut changed_rows = connection.execute(
             "DELETE FROM own_sessions WHERE pane NOT IN (SELECT value FROM json_each(?1))",
@@ -193,7 +306,7 @@ impl App {
         )?;
         changed_rows += connection.execute(
             "UPDATE own_sessions SET question = NULL, waiting_at = NULL WHERE waiting_at <= ?2 AND json_extract(question, '$.answers') = 'numbers' AND pane IN (SELECT value FROM json_each(?1))",
-            params![named(&is_quiet), self.now() - BOX_SETTLE_SECS],
+            params![named(&is_idle), self.now() - BOX_SETTLE_SECS],
         )?;
         Ok(changed_rows > 0)
     }
@@ -219,6 +332,9 @@ impl App {
             let own = own.get(&pane.pane_id);
             let unread = is_unread(pane, own);
             let asked = shown_question(pane, own);
+            if own.is_some() || pane.state != AgentState::Working {
+                fields["step"] = json!(step_of_pane(pane, own, asked.is_some()));
+            }
             if own.is_some() || unread || asked.is_some() {
                 let waiting_since = own
                     .and_then(|own| own.waiting_at)
@@ -265,7 +381,7 @@ impl App {
         .map_err(|error| Fail::Internal(error.into()))??;
         self.with_db(|connection| {
             connection.execute(
-                "UPDATE own_sessions SET question = NULL, waiting_at = NULL, result = NULL, is_busy = 0 WHERE pane = ?1",
+                &format!("UPDATE own_sessions SET question = NULL, waiting_at = NULL, result = NULL, is_busy = 0, {NEW_OWN_ROUND_SQL} WHERE pane = ?1"),
                 params![pane],
             )?;
             Ok(())

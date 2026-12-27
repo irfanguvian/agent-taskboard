@@ -90,7 +90,7 @@ pub(crate) fn claude_args(
     args.into_iter().map(str::to_string).collect()
 }
 
-fn setting(connection: &Connection, name: &str) -> Outcome<Option<String>> {
+pub(crate) fn setting(connection: &Connection, name: &str) -> Outcome<Option<String>> {
     Ok(connection
         .query_row(
             "SELECT value FROM settings WHERE name = ?1",

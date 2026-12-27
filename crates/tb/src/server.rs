@@ -5,6 +5,9 @@ use tokio::net::TcpListener;
 
 use crate::App;
 
+const FIRST_TIDY_WAIT: Duration = Duration::from_secs(5 * 60);
+const TIDY_EVERY: Duration = Duration::from_secs(60 * 60);
+
 pub async fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await
 }
@@ -39,6 +42,14 @@ pub fn spawn_background(app: &App) {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
             copier.copy_lavish_pages().await;
+        }
+    });
+    let tidier = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(FIRST_TIDY_WAIT).await;
+        loop {
+            tidier.tidy().await;
+            tokio::time::sleep(TIDY_EVERY).await;
         }
     });
 }

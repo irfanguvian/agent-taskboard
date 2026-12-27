@@ -83,3 +83,7 @@ mod t80_live_ram;
 mod t81_audit;
 mod t82_tickets_by_hand;
 mod t83_parallel_by_default;
+mod t84_card_steps;
+mod t85_seven_days;
+mod t86_find;
+mod t87_agent_pages;

@@ -12,6 +12,7 @@ use crate::dispatch::is_resting;
 use crate::herdr::{AgentInfo, AgentState, Herdr, PromptOutcome, StartOutcome};
 use crate::results::Question;
 use crate::settings;
+use crate::step;
 use crate::store::{self, SESSION_PHASES, SessionRow};
 
 const START_SETTLE_SECS: i64 = 60;
@@ -1034,7 +1035,8 @@ impl App {
             };
             if call.name() == "SessionStart" {
                 let is_new = self.save_claude_id(connection, &row, call.claude_id())?;
-                return Ok(is_new || seen != ClaudeInPane::Expected);
+                let is_new_step = row.dispatch && step::note_run_facts(connection, &row, &call)?;
+                return Ok(is_new || is_new_step || seen != ClaudeInPane::Expected);
             }
             if call.name() == "PreToolUse" && !call.tool().is_empty() {
                 let text = crate::activity::tool_activity(call.tool(), &event["tool_input"]);
@@ -1045,8 +1047,12 @@ impl App {
                 activity_saved = true;
             }
             if row.dispatch {
-                let is_handled = self.run_event(connection, &row, &call, &mut reply)?;
-                Ok(is_handled || seen != ClaudeInPane::Expected)
+                let transaction = connection.unchecked_transaction()?;
+                let is_handled = self.run_event(&transaction, &row, &call, &mut reply)?;
+                let is_new_step =
+                    reply["refuse"].is_null() && step::note_run_facts(&transaction, &row, &call)?;
+                transaction.commit()?;
+                Ok(is_handled || is_new_step || seen != ClaudeInPane::Expected)
             } else {
                 self.ticket_event(connection, &row, &call)
             }

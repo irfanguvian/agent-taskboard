@@ -106,6 +106,10 @@ impl HookCall<'_> {
     pub(crate) fn is_from_helper(&self) -> bool {
         self.event["agent_id"].is_string()
     }
+
+    pub(crate) fn is_compact(&self) -> bool {
+        self.event["source"] == "compact"
+    }
 }
 
 fn collect_commands(line: &str, depth: usize, found: &mut Vec<Vec<String>>) {
@@ -121,7 +125,7 @@ fn collect_commands(line: &str, depth: usize, found: &mut Vec<Vec<String>>) {
     }
 }
 
-fn commands_in(line: &str) -> Vec<Vec<String>> {
+pub(crate) fn commands_in(line: &str) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     collect_commands(line, 0, &mut found);
     found

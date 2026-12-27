@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::App;
 use crate::core::{Fail, Outcome};
 use crate::herdr::{AgentState, HerdrPane};
-use crate::store;
+use crate::{stale, store};
 
 const MOST_IDS_PER_DELETE: usize = 500;
 const SESSION_TABLES: [&str; 4] = ["events", "claude_ids", "pages", "updates"];
@@ -29,6 +29,7 @@ pub(crate) fn is_good_name(name: &str) -> bool {
 }
 
 pub(crate) fn remove_session_rows(connection: &Connection, id: i64) -> Outcome<usize> {
+    stale::forget_board_records(connection, id)?;
     for table in SESSION_TABLES {
         connection.execute(
             &format!("DELETE FROM {table} WHERE session_id = ?1"),
@@ -260,12 +261,15 @@ impl App {
                 }
                 (pages, saved_files)
             };
+            let claude_ids = stale::claude_ids_of(&transaction, &unique)?;
             let mut reminders_changed = 0;
             for id in &unique {
                 reminders_changed += remove_session_rows(&transaction, *id)?;
             }
+            let outside =
+                stale::forget_outside_records(&transaction, &pages, &claude_ids, &lavish)?;
             transaction.commit()?;
-            self.forget_page_copies(&pages, &lavish);
+            self.forget_page_copies(&pages, &outside);
             Ok((saved_files, reminders_changed))
         })?;
         for folder in scratch_folders {
