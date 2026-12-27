@@ -7,7 +7,7 @@ flowchart LR
   U[You: box, button or tb go] -->|run| T[tb serve]
   U -->|ticket| M[First mate session]
   M -->|plan on one page, you approve once| U
-  M -->|tb job, one session per part| T
+  M -->|tb job, a part that needs its own session| T
   C[Repeat] --> T
   T -->|claude in a pane| H[herdr]
   H --> S[sessions]
@@ -37,7 +37,7 @@ flowchart LR
 | R10 | Asks first | A run that started by itself asks before it pushes, merges, deploys or publishes. Any run asks before it throws away changes in a folder where another session worked in the last hour. Heavy commands wait while RAM is low, and ask after 5 minutes. |
 | R11 | Prompt Audit | `/doctor prompt-audit` over the global rules and each project, two at a time. It only reports. A place changes after your yes for that place. |
 | R12 | Board | Columns Backlog, Planning, Working, Reviewing, Final, Done. A card is a ticket: title, group, live state, workers. Groups hold one or more repo folders and can be renamed and merged. |
-| R13 | First mate | A ticket starts with a First mate. It plans on one lavish page and, after one approval, starts one session per part when a split pays. It steers the parts and writes one verdict. |
+| R13 | First mate | A ticket starts with a First mate. It plans on one lavish page and, after one approval, works in parallel: each part gets a subagent inside its session, at most 4 at once on the whole machine. A part that needs another repo or its own session becomes a worker. It steers the parts and writes one verdict. |
 | R14 | Final and Done | Final is a lavish verdict with evidence. Done is pressed by you. Commit and push only on your word. |
 | R15 | Lavish pages | A page idle for 30 minutes is saved as a copy and its live page is closed. Links open the saved copy after that. |
 | R16 | History | Done sessions keep their Claude session ids. Resume brings them back with the same conversation. |

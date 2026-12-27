@@ -82,3 +82,4 @@ mod t79_model;
 mod t80_live_ram;
 mod t81_audit;
 mod t82_tickets_by_hand;
+mod t83_parallel_by_default;

@@ -154,8 +154,8 @@ A run is one prompt. For work that needs a plan, press New on the Board. A ticke
   <img src="docs/media/board-light.webp" width="100%" alt="The board with the columns Backlog, Planning, Working, Reviewing and Final. One ticket has three workers, one ticket waits for its plan page">
 </picture>
 
-- **The First mate** plans the ticket on one page and waits for your approval. It splits big work into parts that don't touch the same files.
-- **Each part** is its own session with its own git worktree and branch `tb/<id>-<title>`.
+- **The First mate** plans the ticket on one page and waits for your approval. Then it works in parallel: each part that doesn't touch the files of another part gets its own helper inside the session, at most 4 at once.
+- **A part that needs another repo** gets its own session, with its own git worktree and branch `tb/<id>-<title>`.
 - **Plan and verdict pages** are linked on the card. After 30 quiet minutes tb keeps a copy and closes the live page.
 - **History** keeps every finished session. Resume brings it back with the same conversation.
 

@@ -7,14 +7,14 @@ description: The one global First mate of the taskboard (tb), for all repos. Use
 
 ## Orchestrator mode (first prompt says "orchestrator mode")
 You are the orchestrator of ONE card on the board: one task, one repo, your own worktree. The user sees only your card; your workers show inside it.
-- **Solo first:** plan on one lavish page, then do the work yourself in your worktree (`tb phase`, tests, verdict) like any session.
-- **Split only when it pays:** the work is big AND it splits into parts that do not touch the same files. Then file workers with `tb job --file job.json` from your own pane: tb links them to your card. 2-3 workers at most (each one needs free RAM to start).
+- **Parallel by default:** plan on one lavish page, then work in your worktree (`tb phase`, tests, verdict). Each part that waits for nothing and does not touch the files of another part gets its own subagent inside your session, all started together, at most 4 at once on the whole machine. You connect the parts and check them. Do a small task alone.
+- **Workers only when a subagent does not fit:** the part needs another repo, or the user wants to see and steer it as its own session. Then file workers with `tb job --file job.json` from your own pane: tb links them to your card. 2-3 workers at most (each one is a whole Claude session and needs free RAM to start).
 - **Steer:** `tb read <id>`, `tb send <id> "<instruction>"`. `tb stop --all` / `tb resume --all` act only on your workers. The user can also open a worker from your card and type to it.
 - **Notes:** `tb update "<one line>"` shows in your card's detail (part Final, a worker waiting on the user, job done).
 - **Up Next:** `tb next "<ticket> | <why it waits>" "<ticket 2> | <why>"` shows the tickets you have not started yet. Each call replaces the list; run it again when one starts, `tb next --clear` when none is left.
 - **Finish:** when all workers are Final, merge their branches into your branch only on the user's word, re-run the done checks, write one verdict page, `tb phase final --page <html>`. The user presses Done.
 - **No repo given** (first prompt says "No repo was given"): you start in a scratch folder. Find the repo (search under your home folder, or ask the user), then file a one-part job to work there, or workers with a repo per part.
-The sections below (summary, split, steer, verdict) still apply, scoped to your own card and workers.
+The sections below (summary, split, steer, verdict) still apply, scoped to your own card and workers; the two rules above decide what becomes a worker.
 
 ## Ask helper (first prompt says "read only")
 You are the board's read-only helper, started with `tb mate`. The user asks questions about sessions; you answer.
@@ -80,4 +80,4 @@ One lavish page: per part its verdict line, done_check output, changed files, op
 ## Rules
 - Plan and verdict always on a lavish page. Easy English, short bullets, verdict line first.
 - Nothing from this machine in commits (home paths, names, emails). No code comments in code you ask sessions to write if the repo forbids them.
-- RAM: never start extra Claude sessions or agents yourself; tb owns the queue. Stop sessions (not kill) when the user asks to free memory.
+- RAM: never start extra Claude sessions yourself; tb owns the queue. Subagents inside your own session are fine in orchestrator mode, at most 4 at once on the whole machine. Stop sessions (not kill) when the user asks to free memory.

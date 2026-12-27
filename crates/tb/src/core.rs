@@ -1274,7 +1274,7 @@ impl App {
             if row.scratch {
                 parts.push("No repo was given: find the right repo (ask the user if unsure), then file workers with a repo per part, or a one-part job to work in that repo.".to_string());
             }
-            parts.push("Do the work yourself by default. Split into parallel workers with `tb job --file job.json` only when the work is big and the parts do not touch the same files; your workers show inside your card.".to_string());
+            parts.push("Work in parallel by default: each part that waits for nothing and does not touch the files of another part gets its own subagent inside this session, at most 4 at once on the whole machine; you connect the parts and check them. Do a small task alone. Use `tb job --file job.json` only for a part that needs another repo or its own session; your workers show inside your card.".to_string());
             parts.push(
                 "`tb stop --all` and `tb resume --all` act only on your workers.".to_string(),
             );
