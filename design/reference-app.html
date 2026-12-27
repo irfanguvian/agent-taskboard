@@ -2,705 +2,780 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Overview · Tali</title>
-<script>try { const t = localStorage.getItem('tali-theme'); if (t && t !== 'auto') document.documentElement.dataset.theme = t; } catch {}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-taskboard, every screen</title>
 <link rel="stylesheet" href="foundation.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/shell.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/side.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/command.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/agents.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/popup.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/sheets.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/board.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/pages.css">
+<link rel="stylesheet" href="../crates/tb/web/src/styles/tables.css">
 <style>
-/* App UI reference. Layout only: every color, size, radius and shadow comes from foundation.css tokens and parts. */
-:root { --pad: 24px; --gap: 16px; --side: 248px; }
-@media (min-width: 1440px) { :root { --pad: 32px; --gap: 20px; } }
-@media (min-width: 1024px) and (max-width: 1279px) { :root { --side: 72px; } }
-@media (max-width: 1023px) { :root { --side: 0px; } }
-@media (max-width: 743px) { :root { --pad: 16px; } }
-
-.muted { color: var(--fg-muted); }
-.subtle { color: var(--fg-subtle); }
-.cur { margin-right: 4px; color: var(--fg-muted); font: 400 var(--subheadline) var(--font); }
-.unit.pre { margin: 0 4px 0 0; }
-
-/* ---------- shell: sidebar 248 / rail 72 / tab bar ---------- */
-.shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100dvh; }
-.side {
-  position: sticky; top: 0; z-index: 30; display: flex; flex-direction: column; height: 100dvh; padding: 0 12px 12px;
-  border-right: var(--hairline) solid var(--line); background: var(--surface);
-}
-.brand { padding: 20px 12px 12px; font: 600 var(--headline) var(--font-display); letter-spacing: -0.01em; }
-.nav-h { margin: 24px 0 4px; padding: 0 12px; color: var(--fg-subtle); font: 400 var(--footnote) var(--font); }
-.nav a {
-  position: relative; display: flex; align-items: center; gap: 12px; height: var(--row); padding: 0 12px; border-radius: var(--r-sm);
-  color: var(--fg-muted); font: 500 var(--label) var(--font); transition: background-color 100ms linear, color 100ms linear;
-}
-.nav a:hover { background: var(--hover); color: var(--fg); text-decoration: none; }
-.nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-text); }
-.nav .icon { width: 18px; height: 18px; }
-.nav .count { margin-left: auto; color: var(--fg-subtle); font: 400 var(--footnote) var(--font); font-variant-numeric: tabular-nums; }
-.user {
-  display: flex; align-items: center; gap: 12px; width: 100%; margin-top: auto; padding: 8px 12px; border: 0; border-radius: var(--r-sm);
-  background: transparent; text-align: left; cursor: pointer; transition: background-color 100ms linear;
-}
-.user:hover { background: var(--hover); }
-.user .who { display: grid; min-width: 0; }
-.user .who b { font: 500 var(--label) var(--font); }
-.user .who span { color: var(--fg-subtle); font: 400 var(--footnote) var(--font); }
-.user .icon { margin-left: auto; color: var(--fg-subtle); }
-
-.avatar {
-  --s: 32px; display: inline-grid; place-items: center; flex: none; width: var(--s); height: var(--s); border-radius: 50%;
-  background: var(--fill); color: var(--fg-muted); font: 500 var(--label) var(--font); letter-spacing: 0; text-transform: none;
-}
-.avatar.sm { --s: 24px; font: 500 var(--caption) var(--font); }
-.avatar.lg { --s: 48px; font: 500 var(--headline) var(--font); }
-
-/* icon rail 1024-1279: labels go, tooltips come */
-@media (min-width: 1024px) and (max-width: 1279px) {
-  .brand { padding: 20px 0 12px; text-align: center; }
-  .nav-h { height: 0; margin: 12px 0; padding: 0; overflow: hidden; }
-  .nav a { justify-content: center; padding: 0; }
-  .nav a > span, .user .who, .user > .icon { display: none; }
-  .user { justify-content: center; padding: 8px 0; }
-  .nav a:hover::after {
-    content: attr(data-label); position: absolute; z-index: 50; left: calc(100% + 8px); padding: 6px 10px; border-radius: var(--r-sm);
-    background: var(--tooltip); color: #fff; font: 400 var(--caption) var(--font); white-space: nowrap; pointer-events: none;
-  }
-}
-@media (max-width: 1023px) { .side { display: none; } .shell { grid-template-columns: minmax(0, 1fr); } }
-
-.tabbar { display: none; }
-@media (max-width: 1023px) {
-  .tabbar {
-    position: fixed; inset: auto 0 0; z-index: 40; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
-    padding-bottom: env(safe-area-inset-bottom); border-top: var(--hairline) solid var(--line);
-  }
-  .tabbar a {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 56px;
-    color: var(--fg-muted); font: 400 var(--caption) var(--font);
-  }
-  .tabbar a:hover { text-decoration: none; }
-  .tabbar a[aria-current="page"] { color: var(--accent-text); }
-  .tabbar .icon { width: 24px; height: 24px; }
-  .main { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
-}
-
-/* ---------- toolbar: 64, transparent at the top, material once content scrolls under it ---------- */
-.toolbar {
-  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; height: 64px; padding: 0 var(--pad);
-  border-bottom: var(--hairline) solid transparent; transition: border-color 100ms linear;
-}
-.toolbar.scrolled { border-bottom-color: var(--line); }
-.tb-title { min-width: 0; margin-right: auto; }
-.tb-title h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tb-title p { color: var(--fg-subtle); white-space: nowrap; }
-.toolbar .search { width: 240px; margin-right: 4px; }
-.toolbar [data-tip]:hover::after, .toolbar [data-tip]:focus-visible::after { left: auto; right: 0; top: calc(100% + 8px); transform: none; }
-.icon-btn .badge { position: absolute; top: 2px; right: 0; }
-.btn .add-label { display: inline; }
-@media (max-width: 743px) {
-  .toolbar { gap: 4px; }
-  .toolbar .search, .toolbar .hide-phone { display: none; }
-  .tb-title p { display: none; }
-  .toolbar.scrolled .t-large-title { font: 600 var(--headline) var(--font); }
-  .btn.add { padding: 0; }
-  .btn.add .add-label { display: none; }
-}
-
-/* ---------- page grid: 12 columns ---------- */
-.page { max-width: 1440px; margin: 0 auto; padding: 8px var(--pad) 64px; }
-.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); }
-.c-12 { grid-column: span 12; } .c-8 { grid-column: span 8; } .c-6 { grid-column: span 6; } .c-4 { grid-column: span 4; }
-@media (max-width: 1023px) { .c-8, .c-4 { grid-column: span 12; } .hl { grid-column: span 4; } }
-@media (max-width: 743px) { .c-6, .hl { grid-column: span 12; } }
-
-/* hero metric + area chart */
-.hero .card-head { align-items: flex-start; }
-.hero .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.hero { display: flex; flex-direction: column; }
-.chart { flex: 1; display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: minmax(220px, 1fr) auto; column-gap: 12px; }
-.yl { position: relative; grid-area: 1 / 1; }
-.yl span { position: absolute; right: 0; transform: translateY(-50%); color: var(--fg-subtle); font: 400 var(--caption) var(--font); font-variant-numeric: tabular-nums; }
-.plot { position: relative; grid-area: 1 / 2; outline: none; touch-action: pan-y; }
-.plot:focus-visible { border-radius: var(--r-sm); }
-.plot svg { width: 100%; height: 100%; overflow: visible; }
-.plot .grid-l { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
-.plot .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.rule { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid var(--field-border); pointer-events: none; }
-.pt { position: absolute; box-sizing: content-box; width: 5px; height: 5px; margin: -4.5px 0 0 -4.5px; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); pointer-events: none; }
-.tip {
-  position: absolute; z-index: 2; padding: 10px 12px; border-radius: var(--r-md); background: var(--surface-raised); box-shadow: var(--shadow-popover);
-  white-space: nowrap; pointer-events: none; transform: translate(-50%, calc(-100% - 12px));
-}
-.tip .t-caption { color: var(--fg-subtle); }
-.tip b { display: block; font: 600 var(--label) var(--font); font-variant-numeric: tabular-nums; }
-.xl { grid-area: 2 / 2; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); margin-top: 8px; color: var(--fg-subtle); font: 400 var(--caption) var(--font); text-align: center; }
-@media (max-width: 743px) { .xl span:nth-child(even) { visibility: hidden; } }
-
-/* composition donut + legend */
-.donut { position: relative; width: 160px; margin: 0 auto 16px; }
-.donut-c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
-.arc { fill: var(--h); stroke: var(--h); stroke-width: 8; stroke-linejoin: round; }
-.legend li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 40px; align-items: center; gap: 8px; height: 28px; }
-.legend .num { text-align: right; }
-
-/* highlight cards */
-button.hl-card { display: grid; }
-.hl-card .foot { color: var(--fg-subtle); font: 400 var(--footnote) var(--font); }
-.spark { width: 100%; height: 32px; fill: none; stroke: var(--h); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-
-/* ---------- table card ---------- */
-.tt { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; }
-.tt .grow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
-.tt .search { width: 240px; }
-.tscroll { overflow-x: auto; border-top: var(--hairline) solid var(--line); }
-.table.rich { min-width: 720px; }
-.table.rich td { height: 56px; }
-.table.rich thead th { border-bottom-color: var(--line); }
-.table :is(th, td).gap { width: 20px; padding: 0; border-bottom-color: transparent; }
-.table th.gap { border-bottom-color: var(--line); }
-.table :is(th, td).sel { width: 36px; padding: 0 12px 0 0; }
-.who2 { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.who2 .t { display: grid; min-width: 0; }
-.who2 .cell-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.own { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.eng { display: flex; align-items: center; gap: 8px; }
-.eng .num { width: 24px; text-align: right; }
-.eng .bar { position: relative; width: 64px; height: 4px; border-radius: var(--r-full); background: var(--fill); overflow: hidden; }
-.eng .bar i { position: absolute; inset: 0 auto 0 0; border-radius: var(--r-full); background: var(--mint); }
-.eng .bar i.mid { background: var(--butter); }
-.eng .bar i.low { background: var(--peach); }
-.table .when { color: var(--fg-muted); white-space: nowrap; }
-.table .more { opacity: 0; }
-.table tbody tr:hover .more, .table tbody tr:focus-within .more, .table tbody tr[aria-selected="true"] .more { opacity: 1; }
-@media (pointer: coarse) { .table .more { opacity: 1; } }
-.tf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: var(--hairline) solid var(--line); }
-.pg { display: flex; gap: 4px; }
-.pg button, .pg span {
-  display: inline-grid; place-items: center; min-width: 32px; height: 32px; padding: 0 4px; border: 0; border-radius: var(--r-sm);
-  background: transparent; color: var(--fg-muted); font: 500 var(--label) var(--font); font-variant-numeric: tabular-nums; cursor: pointer;
-  transition: background-color 100ms linear;
-}
-.pg button:hover { background: var(--hover); }
-.pg button[aria-current="page"] { background: var(--ink); color: var(--on-ink); }
-.pg span { cursor: default; }
-@media (max-width: 1439px) { .col-owner, .col-last { display: none; } }
-
-/* phone: the table becomes a list: name, status pill, trailing value */
-@media (max-width: 743px) {
-  .tt .grow, .tt .search { width: 100%; margin-left: 0; }
-  .tt > .seg { width: 100%; overflow-x: auto; }
-  .table.rich { min-width: 0; }
-  .table.rich thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .table.rich tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 12px 16px; border-bottom: var(--hairline) solid var(--line); }
-  .table.rich tbody tr:last-child { border-bottom: 0; }
-  .table.rich td { display: none; height: auto; padding: 0; border: 0; }
-  .table.rich td.c-name { display: block; grid-column: 1; grid-row: 1; }
-  .table.rich td.c-status { display: block; grid-column: 1; grid-row: 2; padding-left: 44px; }
-  .table.rich td.c-value { display: block; grid-column: 2; grid-row: 1; align-self: start; }
-  .tf { padding: 12px 16px; }
-  .pg .hide-phone { display: none; }
-}
-
-/* ---------- parts ---------- */
-.parts-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin: 48px 0 16px; }
-.parts-head p { margin-top: 4px; color: var(--fg-muted); }
-.spec { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 0; }
-.spec + .spec { border-top: var(--hairline) solid var(--line); }
-.spec > .t-footnote { color: var(--fg-subtle); }
-.stack { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.stack .field { width: 100%; }
-.switch-row { display: inline-flex; align-items: center; gap: 8px; }
-.is-focus { border-color: var(--accent) !important; box-shadow: var(--focus); }
-.is-invalid { border-color: var(--danger) !important; }
-.btn .spin { border-color: currentColor; border-right-color: transparent; }
-@media (max-width: 743px) { .spec { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
-
-.card .glist-head, .card .glist-foot { padding: 0; }
-.glist.on-card { background: transparent; }
-.glist.on-card > * { padding-left: 0; padding-right: 0; }
-.glist.on-card > * + *::before { left: 0; }
-.glist > button { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
-.glist .grow { flex: 1; min-width: 0; }
-.glist .trail { margin-left: auto; color: var(--fg-muted); }
-.glist .row-ic { color: var(--fg-muted); }
-.glist .row-ic.chev { color: var(--fg-subtle); }
-.glist input.bare { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; text-align: right; font: inherit; }
-.glist input.bare::placeholder { color: var(--fg-subtle); opacity: 1; }
-.glist .accent { color: var(--accent-text); }
-
-.stage { display: grid; align-content: center; min-height: 560px; padding: 24px; border-radius: var(--r-xl); background: var(--scrim); }
-.stage.end { justify-items: end; }
-.stage.mid { justify-items: center; }
-.drawer.is-static { position: relative; inset: auto; width: min(440px, 100%); height: auto; margin: 0; overflow: visible; animation: none; border-radius: var(--r-xl); }
-.sheet.is-static { width: min(520px, 100%); max-height: none; padding: 20px; border-radius: var(--r-xl); transform: none; }
-.toast-cap.is-static { position: static; transform: none; animation: none; }
-.dr-head { display: flex; align-items: center; gap: 12px; padding: 20px 20px 16px; }
-.dr-head .t { display: grid; gap: 4px; min-width: 0; margin-right: auto; }
-.dr-head .t p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--fg-muted); }
-.dr-body { display: grid; gap: 16px; padding: 0 20px 20px; }
-.dr-body .seg { display: flex; }
-.kv { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; }
-.kv > :first-child { color: var(--fg-muted); }
-.kv > :last-child { text-align: right; overflow-wrap: anywhere; }
-.timeline li { position: relative; display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 12px; padding-bottom: 16px; }
-.timeline li::before { content: ""; position: absolute; top: 16px; bottom: 0; left: 3.5px; border-left: 1px solid var(--line); }
-.timeline li:last-child { padding-bottom: 0; }
-.timeline li:last-child::before { display: none; }
-.timeline .dot { margin-top: 6px; background: var(--h); }
-.timeline .t-caption { display: block; color: var(--fg-subtle); }
-.alert-btns { display: flex; gap: 8px; margin-top: 8px; }
-.alert-btns .btn { flex: 1; }
-.alert-title { font: 600 var(--headline) var(--font); }
-.alert p:not(.alert-title) { color: var(--fg-muted); }
-.skel-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
-.skel-row .skel:first-child { width: 32px; height: 32px; border-radius: 50%; }
-.skel-row .lines { display: grid; flex: 1; gap: 8px; }
-.skel-row .lines .skel { height: 10px; }
-.sheet .glist { background: var(--surface); }
-.sheet-fields { display: grid; gap: 4px; }
+body { height: auto; padding: 32px 24px 64px; background: var(--canvas); }
+.examples { max-width: 1440px; margin: 0 auto; }
+.examples > h1 { font-weight: 600; font-size: 17px; line-height: 25px; }
+.examples > h2 { margin-top: 40px; font-weight: 600; }
+.examples > p { max-width: 70ch; margin-bottom: 10px; color: var(--fg-muted); }
+.example { position: relative; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+.example > .shell { height: 900px; }
+.example-screen > .main { height: 560px; }
+.example > .popup { width: 100%; height: 640px; animation: none; box-shadow: none; }
+.example-sheet { display: grid; place-items: center; padding: 32px; background: var(--canvas); }
+[data-example="page"] { min-height: 320px; border: 1px solid var(--line); border-radius: var(--r-md); }
 </style>
 </head>
-<body class="app">
-
-<svg hidden aria-hidden="true">
-  <symbol id="i-overview" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
-  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
-  <symbol id="i-deals" viewBox="0 0 24 24"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></symbol>
-  <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></symbol>
-  <symbol id="i-reports" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
-  <symbol id="i-settings" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
-  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
-  <symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.3 17.7-1.4 1.4"/><path d="m19.1 4.9-1.4 1.4"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
-  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
-  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
-  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
-  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
-  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
-  <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
-  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
-  <symbol id="i-trend" viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
-  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
-  <symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
-  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></symbol>
-  <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
-</svg>
-
+<body>
+<div class="examples">
+<h1>agent-taskboard, every screen</h1>
+<p>Real markup of the app with made-up data, light or dark like your computer. Nothing here can be clicked. The rules are in DESIGN.md.</p>
+<h2>Agents</h2>
+<p>The first screen: the command line, saved prompts, who waits for you, what is ready, what runs.</p>
+<div class="example" inert>
 <div class="shell">
-  <!-- Sidebar 248, icon rail at 1024-1279, tab bar below 1024 -->
-  <aside class="side" aria-label="Main">
-    <p class="brand">Tali</p>
-    <nav class="nav" aria-label="Sections">
-      <a href="#overview" aria-current="page" data-label="Overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></a>
-      <a href="#clients" data-label="Clients"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>Clients</span><span class="count">248</span></a>
-      <a href="#deals" data-label="Deals"><svg class="icon" aria-hidden="true"><use href="#i-deals"/></svg><span>Deals</span><span class="count">36</span></a>
-      <a href="#meetings" data-label="Meetings"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><span>Meetings</span></a>
-      <p class="nav-h">Insights</p>
-      <a href="#reports" data-label="Reports"><svg class="icon" aria-hidden="true"><use href="#i-reports"/></svg><span>Reports</span></a>
-      <p class="nav-h">Account</p>
-      <a href="#settings" data-label="Settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
-    </nav>
-    <button class="user" type="button" aria-label="Account menu">
-      <span class="avatar" aria-hidden="true">BP</span>
-      <span class="who"><b>Bagas Pratama</b><span>Sales Lead</span></span>
-      <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
-    </button>
-  </aside>
-
-  <div class="main">
-    <header class="toolbar" id="toolbar">
-      <div class="tb-title">
-        <h1 class="t-large-title">Overview</h1>
-        <p class="t-footnote">Friday 16 October · 248 clients</p>
-      </div>
-      <div class="search" role="search">
-        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-        <input type="search" placeholder="Search" aria-label="Search">
-        <kbd>⌘K</kbd>
-        <button class="icon-btn clear" type="button" aria-label="Clear search"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-      </div>
-      <button class="icon-btn" type="button" aria-label="Notifications, 3 unread" data-tip="Notifications">
-        <svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge" aria-hidden="true">3</span>
-      </button>
-      <button class="icon-btn hide-phone" type="button" aria-label="Calendar" data-tip="Calendar"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg></button>
-      <button class="icon-btn hide-phone" type="button" id="theme-cycle" aria-label="Appearance: Auto" data-tip="Appearance"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg></button>
-      <button class="btn add" type="button" aria-label="New Client"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="add-label">New Client</span></button>
-    </header>
-
-    <main class="page" id="overview">
-      <!-- §10 summary: one hero metric, one composition, up to three highlights, then the list -->
-      <div class="grid">
-        <section class="card hero c-8" aria-labelledby="hero-l">
-          <div class="card-head">
-            <div>
-              <p class="t-footnote muted" id="hero-l">Pipeline Value</p>
-              <p class="metric num"><span class="unit pre">Rp</span>4,82<span class="unit">miliar</span></p>
-              <p class="meta"><span class="delta up">▲ 12,4%</span><span class="t-footnote subtle">vs last quarter</span></p>
-            </div>
-            <div class="seg" role="group" aria-label="Period"><button type="button" aria-pressed="false">30D</button><button type="button" aria-pressed="true">90D</button><button type="button" aria-pressed="false">12M</button></div>
-          </div>
-          <div class="chart">
-            <div class="yl" aria-hidden="true"><span style="top:9.09%">5</span><span style="top:34.86%">4</span><span style="top:60.6%">3</span><span style="top:86.36%">2</span></div>
-            <div class="plot" id="plot" tabindex="0" role="img" aria-label="Pipeline value by month, Rp miliar. Rises from 2,9 in November to 4,82 in October. Use the arrow keys to read each month.">
-              <svg viewBox="0 0 600 220" preserveAspectRatio="none" aria-hidden="true">
-                <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.18"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient></defs>
-                <path class="grid-l" d="M0 20H600M0 76.7H600M0 133.3H600M0 190H600"/>
-                <path d="M25 139 C41.7 135.2 58.3 127.7 75 127.7 C91.7 127.7 108.3 133.3 125 133.3 C141.7 133.3 158.3 110.7 175 110.7 C191.7 110.7 208.3 116.3 225 116.3 C241.7 116.3 258.3 88 275 88 C291.7 88 308.3 93.7 325 93.7 C341.7 93.7 358.3 82.4 375 76.7 C391.7 71 408.3 59.7 425 59.7 C441.7 59.7 458.3 71 475 71 C491.7 71 508.3 55 525 48.3 C541.7 41.6 558.3 36.2 575 30.2 L575 220 L25 220 Z" fill="url(#fade)"/>
-                <path class="line" d="M25 139 C41.7 135.2 58.3 127.7 75 127.7 C91.7 127.7 108.3 133.3 125 133.3 C141.7 133.3 158.3 110.7 175 110.7 C191.7 110.7 208.3 116.3 225 116.3 C241.7 116.3 258.3 88 275 88 C291.7 88 308.3 93.7 325 93.7 C341.7 93.7 358.3 82.4 375 76.7 C391.7 71 408.3 59.7 425 59.7 C441.7 59.7 458.3 71 475 71 C491.7 71 508.3 55 525 48.3 C541.7 41.6 558.3 36.2 575 30.2"/>
-              </svg>
-              <i class="rule" hidden></i><i class="pt" hidden></i>
-              <div class="tip" hidden><span class="t-caption"></span><b></b></div>
-            </div>
-            <div class="xl" aria-hidden="true"><span>Nov</span><span>Dec</span><span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span><span>Jul</span><span>Aug</span><span>Sep</span><span>Oct</span></div>
-          </div>
-        </section>
-
-        <section class="card c-4" aria-labelledby="comp-l">
-          <div class="card-head"><h2 class="card-title" id="comp-l">Clients by Status</h2><span class="t-footnote subtle">All time</span></div>
-          <div class="donut">
-            <svg viewBox="0 0 120 120" role="img" aria-label="248 clients: 92 Active, 48 In Negotiation, 41 New Lead, 27 Needs Follow-Up, 19 At Risk, 21 Inactive.">
-              <path class="arc hue-mint" d="M65.22 8.26A52 52 0 0 1 101.09 91.86L95.02 87.16A44.32 44.32 0 0 0 64.45 15.90Z"/>
-              <path class="arc hue-lavender" d="M93.90 99.43A52 52 0 0 1 44.39 109.60L46.70 102.28A44.32 44.32 0 0 0 88.90 93.60Z"/>
-              <path class="arc hue-sky" d="M34.80 105.49A52 52 0 0 1 9.34 71.71L16.82 69.98A44.32 44.32 0 0 0 38.52 98.77Z"/>
-              <path class="arc hue-butter" d="M8.02 61.36A52 52 0 0 1 13.33 37.06L20.23 40.45A44.32 44.32 0 0 0 15.70 61.16Z"/>
-              <path class="arc hue-peach" d="M18.85 28.20A52 52 0 0 1 29.26 18.06L33.80 24.26A44.32 44.32 0 0 0 24.93 32.90Z"/>
-              <path class="arc hue-gray" d="M38.25 12.77A52 52 0 0 1 54.78 8.26L55.55 15.90A44.32 44.32 0 0 0 41.46 19.74Z"/>
-            </svg>
-            <div class="donut-c"><p class="metric-2 num">248</p><p class="t-caption subtle">Clients</p></div>
-          </div>
-          <ul class="legend t-body">
-            <li class="hue-mint"><span class="dot"></span><span>Active</span><span class="num">92</span><span class="num subtle">37%</span></li>
-            <li class="hue-lavender"><span class="dot"></span><span>In Negotiation</span><span class="num">48</span><span class="num subtle">19%</span></li>
-            <li class="hue-sky"><span class="dot"></span><span>New Lead</span><span class="num">41</span><span class="num subtle">17%</span></li>
-            <li class="hue-butter"><span class="dot"></span><span>Needs Follow-Up</span><span class="num">27</span><span class="num subtle">11%</span></li>
-            <li class="hue-peach"><span class="dot"></span><span>At Risk</span><span class="num">19</span><span class="num subtle">8%</span></li>
-            <li class="hue-gray"><span class="dot"></span><span>Inactive</span><span class="num">21</span><span class="num subtle">8%</span></li>
-          </ul>
-        </section>
-
-        <button class="card hl-card hl hue-butter c-4" type="button">
-          <span class="hl-top"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>Follow-Ups Due<span class="hl-period">This Week</span></span>
-          <span class="metric-2 num">14<span class="unit">clients</span></span>
-          <span class="foot">9 are overdue by 3 days or more.</span>
-        </button>
-        <button class="card hl-card hl hue-mint c-4" type="button">
-          <span class="hl-top"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg>Deals Won<span class="hl-period">30D</span></span>
-          <span class="metric-2 num"><span class="unit pre">Rp</span>612,5<span class="unit">juta</span></span>
-          <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"><polyline points="0,26 14,22 28,24 42,16 56,18 70,10 84,14 98,8 120,4"/></svg>
-        </button>
-        <button class="card hl-card hl hue-peach c-4" type="button">
-          <span class="hl-top"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>At Risk<span class="hl-period">Now</span></span>
-          <span class="metric-2 num">19<span class="unit">clients</span></span>
-          <span class="foot">Rp 1,28 miliar in open deals.</span>
-        </button>
-
-        <!-- §8 table -->
-        <section class="card card-flush c-12" id="clients" aria-labelledby="clients-l">
-          <h2 class="sr-only" id="clients-l">Clients</h2>
-          <div class="tt">
-            <div class="seg" role="group" aria-label="View">
-              <button type="button" aria-pressed="true">All<span class="n">248</span></button><button type="button" aria-pressed="false">Active<span class="n">92</span></button><button type="button" aria-pressed="false">At Risk<span class="n">19</span></button><button type="button" aria-pressed="false">New<span class="n">41</span></button>
-            </div>
-            <div class="grow">
-              <div class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" placeholder="Search clients" aria-label="Search clients"><button class="icon-btn clear" type="button" aria-label="Clear search"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-              <button class="filter-chip" type="button" aria-pressed="true">Owner · 3<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-              <button class="filter-chip" type="button" aria-pressed="false">Last Contact<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
-              <button class="btn btn-plain btn-sm" type="button">Clear All</button>
-              <button class="btn btn-gray" type="button">Export…</button>
-            </div>
-          </div>
-          <div class="tscroll">
-            <table class="table rich">
-              <thead><tr>
-                <th class="gap" aria-hidden="true"></th><th class="sel"><input class="check" type="checkbox" aria-label="Select all"></th>
-                <th scope="col">Client</th><th scope="col">Status</th><th scope="col" class="col-owner">Owner</th><th scope="col">Engagement</th><th scope="col" class="col-last">Last Contact</th><th scope="col" class="num">Deal Value</th><th class="more-h" aria-hidden="true"></th><th class="gap" aria-hidden="true"></th>
-              </tr></thead>
-              <tbody>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Dewi Anggraini"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">DA</span><span class="t"><span class="cell-title">Dewi Anggraini</span><span class="cell-sub">dewi@kopikalijaga.co.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-mint">Active</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">BP</span>Bagas Pratama</span></td>
-                  <td><div class="eng"><span class="num">86</span><span class="bar"><i style="width:86%"></i></span></div></td>
-                  <td class="col-last when">2d ago</td><td class="num c-value"><span class="cur">Rp</span>13.500.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Dewi Anggraini"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go" aria-selected="true"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Rahmat Hidayat"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">RH</span><span class="t"><span class="cell-title">Rahmat Hidayat</span><span class="cell-sub">rahmat@sinarbaja.co.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-lavender">In Negotiation</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">SW</span>Sekar Wulandari</span></td>
-                  <td><div class="eng"><span class="num">72</span><span class="bar"><i style="width:72%"></i></span></div></td>
-                  <td class="col-last when">Today</td><td class="num c-value"><span class="cur">Rp</span>248.000.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Rahmat Hidayat"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Maya Kusumawardhani"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">MK</span><span class="t"><span class="cell-title">Maya Kusumawardhani</span><span class="cell-sub">maya@lenteraedu.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-sky">New Lead</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">BP</span>Bagas Pratama</span></td>
-                  <td><div class="eng"><span class="num">34</span><span class="bar"><i class="low" style="width:34%"></i></span></div></td>
-                  <td class="col-last when">5d ago</td><td class="num c-value"><span class="cur">Rp</span>42.750.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Maya Kusumawardhani"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Yoga Setiawan"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">YS</span><span class="t"><span class="cell-title">Yoga Setiawan</span><span class="cell-sub">yoga@arunikalogistik.co.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-butter">Needs Follow-Up</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">SW</span>Sekar Wulandari</span></td>
-                  <td><div class="eng"><span class="num">58</span><span class="bar"><i class="mid" style="width:58%"></i></span></div></td>
-                  <td class="col-last when">9d ago</td><td class="num c-value"><span class="cur">Rp</span>96.200.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Yoga Setiawan"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Putri Maharani"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">PM</span><span class="t"><span class="cell-title">Putri Maharani</span><span class="cell-sub">putri@batikmahkota.com</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-peach">At Risk</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">DA</span>Dimas Aditya</span></td>
-                  <td><div class="eng"><span class="num">31</span><span class="bar"><i class="low" style="width:31%"></i></span></div></td>
-                  <td class="col-last when">21d ago</td><td class="num c-value"><span class="cur">Rp</span>18.900.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Putri Maharani"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Hendra Wijaya"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">HW</span><span class="t"><span class="cell-title">Hendra Wijaya</span><span class="cell-sub">hendra@tirtamas.co.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-mint">Active</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">DA</span>Dimas Aditya</span></td>
-                  <td><div class="eng"><span class="num">91</span><span class="bar"><i style="width:91%"></i></span></div></td>
-                  <td class="col-last when">1d ago</td><td class="num c-value"><span class="cur">Rp</span>515.000.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Hendra Wijaya"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Nadia Safitri"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">NS</span><span class="t"><span class="cell-title">Nadia Safitri</span><span class="cell-sub">nadia@kliniksehat.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-gray">Inactive</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">BP</span>Bagas Pratama</span></td>
-                  <td><div class="eng"><span class="num">12</span><span class="bar"><i class="low" style="width:12%"></i></span></div></td>
-                  <td class="col-last when">64d ago</td><td class="num c-value"><span class="cur">Rp</span>7.250.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Nadia Safitri"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Fajar Nugroho"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">FN</span><span class="t"><span class="cell-title">Fajar Nugroho</span><span class="cell-sub">fajar@gelombangmedia.co.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-lavender">In Negotiation</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">SW</span>Sekar Wulandari</span></td>
-                  <td><div class="eng"><span class="num">66</span><span class="bar"><i class="mid" style="width:66%"></i></span></div></td>
-                  <td class="col-last when">3d ago</td><td class="num c-value"><span class="cur">Rp</span>134.000.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Fajar Nugroho"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Larasati Handayani"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">LH</span><span class="t"><span class="cell-title">Larasati Handayani</span><span class="cell-sub">lara@ladangpangan.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-sky">New Lead</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">DA</span>Dimas Aditya</span></td>
-                  <td><div class="eng"><span class="num">45</span><span class="bar"><i class="mid" style="width:45%"></i></span></div></td>
-                  <td class="col-last when">4d ago</td><td class="num c-value"><span class="cur">Rp</span>31.500.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Larasati Handayani"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-                <tr class="go"><td class="gap"></td><td class="sel"><input class="check" type="checkbox" aria-label="Select Budi Santoso"></td>
-                  <td class="c-name"><div class="who2"><span class="avatar">BS</span><span class="t"><span class="cell-title">Budi Santoso</span><span class="cell-sub">budi@mitrakaryateknik.co.id</span></span></div></td>
-                  <td class="c-status"><span class="pill hue-mint">Active</span></td>
-                  <td class="col-owner"><span class="own"><span class="avatar sm">BP</span>Bagas Pratama</span></td>
-                  <td><div class="eng"><span class="num">78</span><span class="bar"><i style="width:78%"></i></span></div></td>
-                  <td class="col-last when">6d ago</td><td class="num c-value"><span class="cur">Rp</span>67.800.000</td>
-                  <td><button class="icon-btn more" type="button" aria-label="Actions for Budi Santoso"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button></td><td class="gap"></td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="tf">
-            <p class="t-footnote subtle">Showing 1–10 of 248</p>
-            <nav class="pg" aria-label="Pagination">
-              <button type="button" aria-label="Previous page" disabled><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
-              <button type="button" aria-current="page">1</button><button type="button">2</button><button type="button">3</button><button type="button" class="hide-phone">4</button><span class="hide-phone">…</span><button type="button" class="hide-phone">25</button>
-              <button type="button" aria-label="Next page"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
-            </nav>
-          </div>
-        </section>
-      </div>
-
-      <!-- Parts: every shared part, rendered inline (not modal) -->
-      <div class="parts-head" id="parts">
-        <div><h2 class="t-title">Parts</h2><p class="t-subheadline">Copy the markup. Tokens and parts come from foundation.css.</p></div>
-        <div class="seg" role="group" aria-label="Appearance" data-theme-seg><button type="button" value="auto" aria-pressed="true">Auto</button><button type="button" value="light" aria-pressed="false">Light</button><button type="button" value="dark" aria-pressed="false">Dark</button></div>
-      </div>
-
-      <div class="grid">
-        <section class="card c-6" aria-labelledby="p-btn">
-          <div class="card-head"><h3 class="card-title" id="p-btn">Buttons</h3></div>
-          <div class="spec"><span class="t-footnote">Types</span><div class="stack"><button class="btn" type="button">Prominent</button><button class="btn btn-tinted" type="button">Tinted</button><button class="btn btn-gray" type="button">Gray</button><button class="btn btn-plain" type="button">Plain</button><button class="btn btn-danger" type="button">Delete Client…</button><button class="btn btn-danger-fill" type="button">Delete Client</button></div></div>
-          <div class="spec"><span class="t-footnote">Sizes</span><div class="stack"><button class="btn btn-sm" type="button">Small</button><button class="btn" type="button">Regular</button><button class="btn btn-lg" type="button">Large</button></div></div>
-          <div class="spec"><span class="t-footnote">With icon</span><div class="stack"><button class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New Client</button><button class="btn btn-gray" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Export…</button></div></div>
-          <div class="spec"><span class="t-footnote">Icon button</span><div class="stack"><button class="icon-btn" type="button" aria-label="Notifications" data-tip="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg></button><button class="icon-btn" type="button" aria-label="Actions" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button><button class="icon-btn" type="button" aria-label="Filter"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></button></div></div>
-          <div class="spec"><span class="t-footnote">States</span><div class="stack"><button class="btn" type="button" disabled>Disabled</button><button class="btn" type="button" aria-busy="true" aria-label="Saving" style="min-width:96px"><span class="spin"></span></button><button class="link-btn" type="button">Show Details</button></div></div>
-        </section>
-
-        <section class="card c-6" aria-labelledby="p-ctl">
-          <div class="card-head"><h3 class="card-title" id="p-ctl">Controls</h3></div>
-          <div class="spec"><span class="t-footnote">Segmented</span><div class="stack"><div class="seg" role="group" aria-label="Range"><button type="button" aria-pressed="true">Day</button><button type="button" aria-pressed="false">Week</button><button type="button" aria-pressed="false">Month</button></div></div></div>
-          <div class="spec"><span class="t-footnote">Search</span><div class="stack"><div class="search" style="width:240px"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" placeholder="Search" aria-label="Search example"><kbd>⌘K</kbd><button class="icon-btn clear" type="button" aria-label="Clear search"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div></div>
-          <div class="spec"><span class="t-footnote">Filter chips</span><div class="stack"><button class="filter-chip" type="button" aria-pressed="false">Owner<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button><button class="filter-chip" type="button" aria-pressed="true">Status · 2<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
-          <div class="spec"><span class="t-footnote">Switch</span><div class="stack"><label class="switch-row t-body"><input class="switch" type="checkbox" role="switch"> Off</label><label class="switch-row t-body"><input class="switch" type="checkbox" role="switch" checked> On</label></div></div>
-          <div class="spec"><span class="t-footnote">Checkbox</span><div class="stack"><label class="switch-row t-body"><input class="check" type="checkbox"> Unchecked</label><label class="switch-row t-body"><input class="check" type="checkbox" checked> Checked</label></div></div>
-          <div class="spec"><span class="t-footnote">Status pills</span><div class="stack"><span class="pill hue-sky">New Lead</span><span class="pill hue-mint">Active</span><span class="pill hue-lavender">In Negotiation</span><span class="pill hue-butter">Needs Follow-Up</span><span class="pill hue-peach">At Risk</span><span class="pill hue-gray">Inactive</span></div></div>
-          <div class="spec"><span class="t-footnote">Delta, badge</span><div class="stack"><span class="delta up">▲ 12,4%</span><span class="delta down">▼ 3,1%</span><span class="badge" aria-label="3 unread">3</span><span class="status ok">Paid</span><span class="status wait">Pending</span><span class="status bad">Declined</span></div></div>
-        </section>
-
-        <section class="card c-6" aria-labelledby="p-fld">
-          <div class="card-head"><h3 class="card-title" id="p-fld">Fields</h3></div>
-          <div class="spec"><span class="t-footnote">Default</span><div class="field"><label for="f1">Company</label><input id="f1" type="text" placeholder="PT Kopi Kalijaga"></div></div>
-          <div class="spec"><span class="t-footnote">Focused</span><div class="field"><label for="f2">Email</label><input class="is-focus" id="f2" type="email" value="dewi@kopikalijaga.co.id"></div></div>
-          <div class="spec"><span class="t-footnote">Error</span><div class="field"><label for="f3">Deal Value</label><input class="is-invalid" id="f3" type="text" value="13.500.000 rupiah" aria-invalid="true" aria-describedby="f3e"><p class="err" id="f3e">Use digits only, like 13500000.</p></div></div>
-          <div class="spec"><span class="t-footnote">Select, hint</span><div class="field"><label for="f4">Owner</label><select id="f4"><option>Bagas Pratama</option><option>Sekar Wulandari</option><option>Dimas Aditya</option></select><p class="hint">The owner gets a reminder after 7 days without contact.</p></div></div>
-        </section>
-
-        <section class="card c-6" aria-labelledby="p-lst">
-          <div class="card-head"><h3 class="card-title" id="p-lst">Grouped list</h3></div>
-          <p class="glist-head">Notifications</p>
-          <div class="glist on-card">
-            <button type="button"><svg class="icon row-ic" aria-hidden="true"><use href="#i-mail"/></svg><span class="grow t-body">Email Digest</span><span class="trail t-body">Daily</span><svg class="icon row-ic chev" aria-hidden="true"><use href="#i-right"/></svg></button>
-            <label><svg class="icon row-ic" aria-hidden="true"><use href="#i-bell"/></svg><span class="grow t-body">Follow-Up Reminders</span><input class="switch" type="checkbox" role="switch" checked></label>
-            <label><svg class="icon row-ic" aria-hidden="true"><use href="#i-calendar"/></svg><span class="grow t-body">Meeting Alerts</span><input class="switch" type="checkbox" role="switch"></label>
-            <div><span class="grow"><span class="t-body">Sort By</span><span class="cell-sub">Recently contacted first.</span></span><svg class="icon accent" aria-hidden="true"><use href="#i-check"/></svg></div>
-          </div>
-          <p class="glist-foot">Reminders send at 09:00–17:00 on weekdays.</p>
-        </section>
-
-        <section class="card c-6" aria-labelledby="p-menu">
-          <div class="card-head"><h3 class="card-title" id="p-menu">Menu and toast</h3></div>
-          <div class="stack" style="align-items:flex-start;gap:24px">
-            <div class="popmenu" role="menu" aria-label="Client actions">
-              <button class="popmenu-item" role="menuitem" type="button"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>Open Client<span class="trail">↵</span></button>
-              <button class="popmenu-item" role="menuitem" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Email<span class="trail">⌘C</span></button>
-              <button class="popmenu-item" role="menuitem" type="button"><svg class="icon" aria-hidden="true"><use href="#i-user-plus"/></svg>Change Owner…</button>
-              <div class="popmenu-sep" role="separator"></div>
-              <button class="popmenu-item danger" role="menuitem" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Delete Client…</button>
-            </div>
-            <div class="stack" style="flex-direction:column;align-items:flex-start;gap:16px">
-              <div class="toast-cap is-static" role="status"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Link Copied</div>
-              <div class="alert" role="alertdialog" aria-labelledby="al-t" aria-describedby="al-d">
-                <p class="alert-title" id="al-t">Delete This Client?</p>
-                <p class="t-subheadline" id="al-d">You can’t undo this.</p>
-                <div class="alert-btns"><button class="btn btn-gray" type="button">Cancel</button><button class="btn btn-danger-fill" type="button">Delete Client</button></div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="card c-6" aria-labelledby="p-st">
-          <div class="card-head"><h3 class="card-title" id="p-st">Empty and loading</h3></div>
-          <div class="empty-state">
-            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-            <p class="empty-title">No Clients Found</p>
-            <p>Try a different name or clear the filters.</p>
-            <button class="btn btn-gray" type="button">Clear Filters</button>
-          </div>
-          <div class="rows" aria-label="Loading example" role="status">
-            <div class="skel-row"><span class="skel"></span><span class="lines"><span class="skel" style="width:40%"></span><span class="skel" style="width:64%"></span></span></div>
-            <div class="skel-row"><span class="skel"></span><span class="lines"><span class="skel" style="width:32%"></span><span class="skel" style="width:56%"></span></span></div>
-            <div class="skel-row t-footnote subtle"><span class="spin"></span>Updating clients…</div>
-          </div>
-        </section>
-
-        <section class="c-12" aria-labelledby="p-ov">
-          <h3 class="t-headline" id="p-ov" style="margin:8px 0 12px">Drawer and sheet</h3>
-          <div class="grid">
-            <div class="stage end c-6">
-              <div class="drawer is-static" role="group" aria-label="Client drawer example">
-                <div class="dr-head">
-                  <span class="avatar lg">RH</span>
-                  <div class="t"><h4 class="t-title">Rahmat Hidayat</h4><p class="t-subheadline">CV Sinar Baja Mandiri<span class="pill hue-lavender">In Negotiation</span></p></div>
-                  <button class="icon-btn" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-                </div>
-                <div class="dr-body">
-                  <div class="seg" role="tablist" aria-label="Client sections"><button type="button" role="tab" aria-selected="true">Overview</button><button type="button" role="tab" aria-selected="false">Activity</button><button type="button" role="tab" aria-selected="false">Deals</button><button type="button" role="tab" aria-selected="false">Notes</button></div>
-                  <div class="rows t-body">
-                    <div class="kv"><span>Email</span><span>rahmat@sinarbaja.co.id</span></div>
-                    <div class="kv"><span>Owner</span><span>Sekar Wulandari</span></div>
-                    <div class="kv"><span>Deal Value</span><span class="num"><span class="cur">Rp</span>248.000.000</span></div>
-                    <div class="kv"><span>Last Contact</span><span>Today, 10:20</span></div>
-                  </div>
-                  <ol class="timeline t-body" aria-label="Recent activity">
-                    <li class="hue-lavender"><span class="dot"></span><span>Sent revised quote for 12 units.<span class="t-caption">Today, 10:20</span></span></li>
-                    <li class="hue-sky"><span class="dot"></span><span>Call with purchasing, 25 minutes.<span class="t-caption">Tue, 13 October</span></span></li>
-                    <li class="hue-mint"><span class="dot"></span><span>Moved to In Negotiation.<span class="t-caption">Fri, 9 October</span></span></li>
-                  </ol>
-                </div>
-              </div>
-            </div>
-            <div class="stage mid c-6">
-              <div class="sheet is-static" role="group" aria-label="New client sheet example">
-                <div><h4 class="sheet-title">New Client</h4><p class="sheet-sub">They’ll appear in Clients right away. You can change any detail later.</p></div>
-                <div class="sheet-fields">
-                  <div class="glist">
-                    <label><span class="t-body">Name</span><input class="bare" type="text" placeholder="Dewi Anggraini" aria-label="Name"></label>
-                    <label><span class="t-body">Company</span><input class="bare" type="text" placeholder="PT Kopi Kalijaga" aria-label="Company"></label>
-                    <label><span class="t-body">Deal Value</span><input class="bare num" type="text" inputmode="numeric" placeholder="Rp 13.500.000" aria-label="Deal Value"></label>
-                  </div>
-                  <p class="glist-foot">Deal Value is in rupiah, without decimals.</p>
-                </div>
-                <div class="sheet-actions"><button class="btn btn-gray" type="button">Cancel</button><button class="btn" type="button">Add Client</button></div>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-    </main>
-  </div>
+<aside class="side">
+<p class="side-brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true" data-turn="true"><rect x="3" y="4" width="5" height="14" rx="1.4"></rect><rect x="9.5" y="4" width="5" height="8" rx="1.4"></rect><rect x="16" y="4" width="5" height="11" rx="1.4"></rect></svg><span>agent-taskboard</span></p>
+<button type="button" class="side-pulse"><b>5 need you</b><span>7 running</span></button>
+<div role="tablist" aria-label="View" aria-orientation="vertical">
+<button type="button" class="side-row" role="tab" aria-selected="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6M12 19h8"></path></svg><span class="cut">Agents</span><span class="side-count" data-turn="true">5</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v13H4zM10 4h4v8h-4zM16 4h4v16h-4z"></path></svg><span class="cut">Board</span><span class="side-count" data-turn="false">16</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM15 2v5h5M9 13h8M9 17h5"></path></svg><span class="cut">Pages</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"></path></svg><span class="cut">History</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"></path></svg><span class="cut">Prompt Audit</span></button></div>
+<p class="side-label">Projects</p>
+<button type="button" class="side-row"><span class="cut">Web Shop</span><span class="side-count" data-turn="true">2</span></button>
+<button type="button" class="side-row"><span class="cut">Weather App</span><span class="side-count" data-turn="false">1</span></button>
+<button type="button" class="side-row"><span class="cut">Blog</span></button>
+<button type="button" class="side-row"><span class="cut">This Mac</span></button>
+<button type="button" class="side-row"><span class="cut">Recipe Bot</span><span class="side-count" data-turn="false">1</span></button>
+<button type="button" class="side-row"><span class="cut">Travel Notes</span><span class="side-count" data-turn="true">1</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 3h10v12H3z"></path></svg><span class="cut">All 6 Projects</span></button>
+<div class="side-end">
+<div class="side-ram"><span>RAM 41% free</span>
+<div class="side-meter" data-low="false" style="--used: 60%;"></div><span class="subtle">Room for 9 more runs</span></div>
+<button type="button" class="side-setting"><span class="cut">Opus 5.6, high</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5h-8M9 5H3M21 12h-4M13 12H3M21 19h-10M7 19H3M13 3v4M17 10v4M7 17v4"></path></svg></button>
+<button type="button" class="side-setting"><span class="cut">Light or dark</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"></path></svg></button></div>
+</aside>
+<main class="main" data-full="false">
+<h1 class="sr-only">Agents</h1>
+<div class="scroll">
+<div class="agent-list">
+<section aria-label="Needs You">
+<h2 class="agent-group">Needs You <span class="num">5</span></h2>
+<ul>
+<li class="agent-row" data-asking="true" data-acting="true"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Plan the new prices page">Plan the new prices page</button><span class="agent-text"><span class="cut">The plan is on the page. Shall I build it?</span></span>
+<div class="agent-actions" data-late="false">
+<form class="agent-answer">
+<button type="button" class="btn"><span class="cut">Yes, Build It</span></button>
+<button type="button" class="btn"><span class="cut">Show Me the Page</span></button>
+<input class="input" aria-label="Answer Plan the new prices page" placeholder="Or write your answer" enterkeyhint="send" value="">
+</form></div><span class="agent-where"><span class="agent-project cut">Web Shop</span><span class="sr-only"> · </span><span class="agent-age num">8m</span></span><span class="agent-ram num">340 MB</span></li>
+<li class="agent-row" data-asking="true" data-acting="true"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Rain radar on the map">Rain radar on the map</button><span class="agent-text"><span class="cut">Waits for plan page</span></span>
+<div class="agent-actions" data-late="false">
+<button type="button" class="btn">Open</button></div><span class="agent-where"><span class="agent-project cut">weather-app</span><span class="sr-only"> · </span><span class="agent-age num">5m</span></span><span class="agent-ram num">330 MB</span></li>
+<li class="agent-row" data-asking="true" data-acting="true"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open The login page is broken after the update">The login page is broken after the update</button><span class="agent-text"><span class="cut">Login works again and all tests pass. Push the fix to main?</span></span>
+<div class="agent-actions" data-late="false">
+<form class="agent-answer">
+<button type="button" class="btn"><span class="cut">Yes</span></button>
+<button type="button" class="btn"><span class="cut">No</span></button>
+<input class="input" aria-label="Answer The login page is broken after the update" placeholder="Or write your answer" enterkeyhint="send" value="">
+</form></div><span class="agent-where"><span class="agent-project cut">Web Shop</span><span class="sr-only"> · </span><span class="agent-age num">2m</span></span><span class="agent-ram num">380 MB</span></li>
+<li class="agent-row" data-asking="true" data-acting="true"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Pick the header color">Pick the header color</button><span class="agent-text"><span class="cut">Which color for the header?</span></span>
+<div class="agent-actions" data-late="false">
+<form class="agent-answer">
+<button type="button" class="btn"><span class="cut">Sand</span></button>
+<button type="button" class="btn"><span class="cut">Sea</span></button>
+<button type="button" class="btn"><span class="cut">Forest</span></button>
+<input class="input" aria-label="Answer Pick the header color" placeholder="Or write your answer" enterkeyhint="send" value="">
+</form></div><span class="agent-where"><span class="agent-project cut">Travel Notes</span><span class="sr-only"> · </span><span class="agent-age num">6m</span></span><span class="agent-ram num">350 MB</span></li>
+<li class="agent-row" data-asking="true" data-acting="true"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Prompt Audit">Prompt Audit</button><span class="agent-text"><span class="cut">1 place has changes that wait for your yes.</span></span>
+<div class="agent-actions" data-late="false">
+<button type="button" class="btn">Read Report</button></div><span class="agent-where"><span class="agent-project cut">Every project</span></span></li>
+</ul>
+</section>
+<section aria-label="Ready to Read">
+<h2 class="agent-group">Ready to Read <span class="num">2</span></h2>
+<ul>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Write a post about the new search">Write a post about the new search</button><span class="agent-text"><span class="cut"><b class="word" data-word="DONE">DONE</b> The draft has 640 words.</span></span>
+<div class="agent-actions" data-late="true">
+<button type="button" class="btn">Commit and Push</button>
+<button type="button" class="btn">Done</button></div><span class="agent-where"><span class="agent-project cut">Blog</span><span class="sr-only"> · </span><span class="agent-age num">14m</span></span><span class="agent-ram num">290 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Morning News">Morning News</button><span class="agent-text"><span class="cut"><b class="word" data-word="DONE">DONE</b> Three stories fit your blog. The first one is about faster page loads.</span><span class="agent-note">2 older results</span></span>
+<div class="agent-actions" data-late="true">
+<button type="button" class="btn">Done</button></div><span class="agent-where"><span class="agent-project cut">Blog</span><span class="sr-only"> · </span><span class="agent-age num">1h 35m</span></span><span class="agent-ram num">asleep</span></li>
+</ul>
+</section>
+<section aria-label="Running">
+<h2 class="agent-group">Running <span class="num">7</span></h2>
+<ul>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v6h-3zM6.5 3h3v10h-3zM11 3h3v5h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Add dark mode to the settings page">Add dark mode to the settings page</button><span class="agent-text"><span class="cut mono">Editing src/theme.ts</span></span><span class="agent-where"><span class="agent-project cut">Weather App</span><span class="sr-only"> · </span><span class="agent-age num">12m</span></span><span class="agent-ram num">420 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Shop Report">Shop Report</button><span class="agent-text"><span class="cut mono">Reading the orders of today</span></span><span class="agent-where"><span class="agent-project cut">Web Shop</span><span class="sr-only"> · </span><span class="agent-age num">3m</span></span><span class="agent-ram num">310 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v8h-3zM6.5 3h3v6h-3zM11 3h3v10h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Check the checkout change">Check the checkout change</button><span class="agent-text"><span class="cut mono">Reading the diff of 6 files</span></span><span class="agent-where"><span class="agent-project cut">Web Shop</span><span class="sr-only"> · </span><span class="agent-age num">38m</span></span><span class="agent-ram num">450 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Prompt Audit: Web Shop">Prompt Audit: Web Shop</button><span class="agent-text"><span class="cut">Working</span></span><span class="agent-where"><span class="agent-project cut">Web Shop</span><span class="sr-only"> · </span><span class="agent-age num">1m</span></span><span class="agent-ram num">300 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Add CSV export to the reports page">Add CSV export to the reports page</button><span class="agent-text"><span class="cut mono">Waiting for the CSV button</span></span><span class="agent-where"><span class="agent-project cut">web-shop</span><span class="sr-only"> · </span><span class="agent-age num">10m</span></span><span class="agent-ram num">510 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v6h-3zM6.5 3h3v10h-3zM11 3h3v5h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Faster search">Faster search</button><span class="agent-text"><span class="cut mono">Reading its own diff</span></span><span class="agent-where"><span class="agent-project cut">web-shop</span><span class="sr-only"> · </span><span class="agent-age num">10m</span></span><span class="agent-ram num">460 MB</span></li>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Try smaller recipe cards">Try smaller recipe cards</button><span class="agent-text"><span class="cut">Working</span></span><span class="agent-where"><span class="agent-project cut">Recipe Bot</span><span class="sr-only"> · </span><span class="agent-age num">44m</span></span><span class="agent-ram num">470 MB</span></li>
+</ul>
+</section>
+<section aria-label="Queued">
+<h2 class="agent-group">Queued <span class="num">1</span></h2>
+<ul>
+<li class="agent-row" data-asking="false" data-acting="false"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg>
+<button type="button" class="agent-title cut" aria-label="Open Wind arrows on the map">Wind arrows on the map</button><span class="agent-text"><span class="cut">Waits for its turn</span></span><span class="agent-where"><span class="agent-project cut">weather-app</span></span></li>
+</ul>
+</section>
+<section aria-label="Reminders">
+<h2 class="agent-group">Reminders <span class="num">1</span></h2>
+<ul>
+<li class="agent-row" data-asking="false" data-acting="true"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg><span class="agent-title cut">Renew the domain of the blog</span><span class="agent-text"><span class="cut">due 2027-01-04</span></span>
+<div class="agent-actions" data-late="false">
+<button type="button" class="btn">Clear</button></div><span class="agent-where"></span></li>
+</ul>
+</section></div></div>
+<section class="command-area" aria-label="Start an Agent">
+<div class="command-box">
+<div class="command"><b aria-hidden="true">❯</b>
+<div class="command-words">
+<div class="slash-field">
+<textarea rows="1" aria-label="What should an agent do?" placeholder="What should an agent do?"></textarea></div></div>
+<select class="input command-where" aria-label="Project"><option>Find It for Me</option></select>
+<button type="button" class="btn" aria-keyshortcuts="Meta+Enter">Run<kbd aria-hidden="true">⌘↵</kbd></button></div></div>
+<section aria-label="Buttons">
+<div class="command-saved">
+<div class="command-button">
+<button type="button" class="command-press cut">Morning News <small>Next tomorrow 8 AM</small> <small>Once a day, Monday to Friday</small></button>
+<button type="button" class="command-edit" aria-label="Edit Morning News"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2.5M10.75 12h2.5M17.5 12h2.5"></path></svg></button></div>
+<div class="command-button">
+<button type="button" class="command-press cut">Shop Report <small>Running now, next 12:38 PM</small> <small>Every 3 hours until 10 PM</small></button>
+<button type="button" class="command-edit" aria-label="Edit Shop Report"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2.5M10.75 12h2.5M17.5 12h2.5"></path></svg></button></div>
+<div class="command-button">
+<button type="button" class="command-press cut">Dependency Check <small>Last: 2 Jan</small></button>
+<button type="button" class="command-edit" aria-label="Edit Dependency Check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2.5M10.75 12h2.5M17.5 12h2.5"></path></svg></button></div>
+<div class="command-button">
+<button type="button" class="command-press cut">Release Notes <small>Last: Yesterday 6 PM</small></button>
+<button type="button" class="command-edit" aria-label="Edit Release Notes"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2.5M10.75 12h2.5M17.5 12h2.5"></path></svg></button></div>
+<div class="command-button">
+<button type="button" class="command-press cut">Clean Old Branches <small>Last: 1 Jan</small></button>
+<button type="button" class="command-edit" aria-label="Edit Clean Old Branches"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2.5M10.75 12h2.5M17.5 12h2.5"></path></svg></button></div>
+<div class="command-button">
+<button type="button" class="command-press cut">Prompt Audit <small>Today 9 AM, 4 places</small></button>
+<button type="button" class="command-edit" aria-label="Edit Prompt Audit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2.5M10.75 12h2.5M17.5 12h2.5"></path></svg></button></div>
+<button type="button" class="btn btn-quiet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New Button</button></div>
+</section>
+</section>
+</main></div>
 </div>
+<h2>Board</h2>
+<p>One card for each agent, in the column of its step.</p>
+<div class="example" inert>
+<div class="shell">
+<aside class="side">
+<p class="side-brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true" data-turn="true"><rect x="3" y="4" width="5" height="14" rx="1.4"></rect><rect x="9.5" y="4" width="5" height="8" rx="1.4"></rect><rect x="16" y="4" width="5" height="11" rx="1.4"></rect></svg><span>agent-taskboard</span></p>
+<button type="button" class="side-pulse"><b>5 need you</b><span>7 running</span></button>
+<div role="tablist" aria-label="View" aria-orientation="vertical">
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6M12 19h8"></path></svg><span class="cut">Agents</span><span class="side-count" data-turn="true">5</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v13H4zM10 4h4v8h-4zM16 4h4v16h-4z"></path></svg><span class="cut">Board</span><span class="side-count" data-turn="false">16</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM15 2v5h5M9 13h8M9 17h5"></path></svg><span class="cut">Pages</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"></path></svg><span class="cut">History</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"></path></svg><span class="cut">Prompt Audit</span></button></div>
+<p class="side-label">Projects</p>
+<button type="button" class="side-row"><span class="cut">Web Shop</span><span class="side-count" data-turn="true">2</span></button>
+<button type="button" class="side-row"><span class="cut">Weather App</span><span class="side-count" data-turn="false">1</span></button>
+<button type="button" class="side-row"><span class="cut">Blog</span></button>
+<button type="button" class="side-row"><span class="cut">This Mac</span></button>
+<button type="button" class="side-row"><span class="cut">Recipe Bot</span><span class="side-count" data-turn="false">1</span></button>
+<button type="button" class="side-row"><span class="cut">Travel Notes</span><span class="side-count" data-turn="true">1</span></button>
+<button type="button" class="side-row" role="tab" aria-selected="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 3h10v12H3z"></path></svg><span class="cut">All 6 Projects</span></button>
+<div class="side-end">
+<div class="side-ram"><span>RAM 41% free</span>
+<div class="side-meter" data-low="false" style="--used: 60%;"></div><span class="subtle">Room for 9 more runs</span></div>
+<button type="button" class="side-setting"><span class="cut">Opus 5.6, high</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5h-8M9 5H3M21 12h-4M13 12H3M21 19h-10M7 19H3M13 3v4M17 10v4M7 17v4"></path></svg></button>
+<button type="button" class="side-setting"><span class="cut">Light or dark</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"></path></svg></button></div>
+</aside>
+<main class="main" data-full="true">
+<header class="head">
+<h1 class="t-title">Board</h1>
+<p class="cut"></p>
+<ul class="board-capacity cut num" aria-label="Capacity">
+<li data-low="false">RAM free 41%</li>
+<li data-low="false">sessions 2.1 GB</li>
+<li data-low="false">Running 5</li>
+<li data-low="false">Queue 1</li>
+</ul>
+<button type="button" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New</button>
+</header>
+<div class="scroll">
+<section class="board-needs" aria-label="Needs You">
+<div class="board-need"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg><span class="board-need-title cut">Rain radar on the map</span><span class="board-need-text cut">Waits for plan page</span><span class="board-need-place cut">weather-app</span><span class="board-need-time num">5m</span>
+<button type="button" class="btn">Open Session</button></div>
+</section>
+<div class="board">
+<section class="board-column">
+<h2 class="board-column-name">Backlog <span class="num">1</span></h2>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Wind arrows on the map</span><span class="board-line"><span class="num">#27</span><span class="cut">weather-app</span><span class="board-end">~500 MB</span></span><span class="board-line board-line-wrap"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg><span class="cut">Queued #1</span></span></button>
+</section>
+<section class="board-column">
+<h2 class="board-column-name">Planning <span class="num">3</span></h2>
+<button type="button" class="board-card board-card-head" data-waiting="true"><span class="board-card-title">Rain radar on the map</span><span class="board-line"><span class="num">#26</span><span class="cut">weather-app</span><span class="board-end">330 MB</span></span><span class="board-line board-line-wrap"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg><span class="cut board-turn">Waits for plan page</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="true"><span class="board-card-title">Plan the new prices page</span><span class="board-line"><span class="cut">Web Shop</span><span class="board-end">340 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg><span class="cut board-turn">Asks you a question</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="true"><span class="board-card-title">Pick the header color</span><span class="board-line"><span class="cut">Travel Notes, in herdr</span><span class="board-end">350 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg><span class="cut board-turn">Asks you a question</span></span></button>
+</section>
+<section class="board-column">
+<h2 class="board-column-name">Working <span class="num">6</span></h2>
+<button type="button" class="board-card board-card-head" data-waiting="true"><span class="board-card-title">The login page is broken after the update</span><span class="board-line"><span class="cut">Web Shop</span><span class="board-end">380 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg><span class="cut board-turn">Asks you a question</span></span></button>
+<div class="board-card" data-waiting="false">
+<button type="button" class="board-card-head"><span class="board-card-title">Add CSV export to the reports page</span><span class="board-line"><span class="num">#21</span><span class="cut">web-shop</span><span class="board-end">510 MB</span></span><span class="board-line board-line-wrap"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="cut">Working</span></span><span class="board-note cut mono">Waiting for the CSV button</span><span class="board-note">3 workers · 1 working · 1 final</span></button>
+<div class="board-parts">
+<button type="button" class="board-part"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="cut">Export API</span><span class="board-part-phase"><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="passed"></i><i data-step="passed"></i><i data-step="final"></i></span><span>Final</span></span></button>
+<button type="button" class="board-part"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="cut">CSV button</span><span class="board-part-phase"><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="current"></i><i data-step="ahead"></i><i data-step="ahead"></i></span><span>Working</span></span></button>
+<button type="button" class="board-part"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg><span class="cut">End-to-end test</span><span class="board-part-phase"><span class="steps" aria-hidden="true"><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i></span><span>Backlog</span></span></button>
+<p class="board-note">1 of 3 finished</p></div></div>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Add dark mode to the settings page</span><span class="board-line"><span class="cut">Weather App</span><span class="board-end">420 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v6h-3zM6.5 3h3v10h-3zM11 3h3v5h-3z"></path></svg><span class="cut mono">Editing src/theme.ts</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Shop Report</span><span class="board-line"><span class="cut">Web Shop, by itself</span><span class="board-end">310 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="cut mono">Reading the orders of today</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Prompt Audit: Web Shop</span><span class="board-line"><span class="cut">Web Shop, by itself</span><span class="board-end">300 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="cut">Working</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Try smaller recipe cards</span><span class="board-line"><span class="cut">Recipe Bot, in herdr</span><span class="board-end">470 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="cut">Working</span></span></button>
+</section>
+<section class="board-column">
+<h2 class="board-column-name">Reviewing <span class="num">2</span></h2>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Faster search</span><span class="board-line"><span class="num">#25</span><span class="cut">web-shop</span><span class="board-end">460 MB</span></span><span class="board-line board-line-wrap"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v6h-3zM6.5 3h3v10h-3zM11 3h3v5h-3z"></path></svg><span class="cut">Working</span></span><span class="board-note cut mono">Reading its own diff</span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Check the checkout change</span><span class="board-line"><span class="cut">Web Shop</span><span class="board-end">450 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v8h-3zM6.5 3h3v6h-3zM11 3h3v10h-3z"></path></svg><span class="cut mono">Reading the diff of 6 files</span></span></button>
+</section>
+<section class="board-column">
+<h2 class="board-column-name">Final <span class="num">4</span></h2>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Sitemap for the blog</span><span class="board-line"><span class="num">#28</span><span class="cut">blog</span><span class="board-end">280 MB</span></span><span class="board-line board-line-wrap"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="cut">Finished, ready to read</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Write a post about the new search</span><span class="board-line"><span class="cut">Blog</span><span class="board-end">290 MB</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="cut">DONE, verdict is ready</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Morning News</span><span class="board-line"><span class="cut">Blog, by itself</span><span class="board-end">asleep</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="cut">DONE, verdict is ready</span></span></button>
+<button type="button" class="board-card board-card-head" data-waiting="false"><span class="board-card-title">Prompt Audit: Global rules</span><span class="board-line"><span class="cut">This Mac, by itself</span><span class="board-end">asleep</span></span><span class="board-line"><svg class="glyph" viewBox="0 0 16 16" data-look="failed" role="img" aria-label="Failed"><path d="m3.5 3.5 9 9m0-9-9 9"></path></svg><span class="cut">BLOCKED, verdict is ready</span></span></button>
+</section></div></div>
+</main></div>
+</div>
+<h2>Pages</h2>
+<p>Plans and verdicts. After 7 days without use only the text stays.</p>
+<div class="example example-screen" inert>
+<main class="main" data-full="true">
+<header class="head">
+<h1 class="t-title">Pages</h1>
+<p class="cut">7 plans and verdicts. After 7 days without use only the text stays</p>
+</header>
+<div class="scroll">
+<div class="pad pages-pad">
+<div class="pages">
+<div class="pages-list">
+<div class="pages-tools">
+<div class="tabs" role="group" aria-label="Page type">
+<button type="button" aria-pressed="true">All</button>
+<button type="button" aria-pressed="false">Plans</button>
+<button type="button" aria-pressed="false">Verdicts</button></div>
+<input class="input" aria-label="Search pages" placeholder="Search pages" type="search" value=""></div>
+<section aria-label="weather-app">
+<p class="pages-group"><span class="cut">weather-app</span><span class="num">2</span></p>
+<button type="button" class="pages-row" aria-current="true"><span class="pages-row-title">Rain radar: how it could look</span><span class="subtle cut">Plan · 09:36 · Rain radar on the map</span><span class="state" data-state="needs">Needs You</span></button>
+<button type="button" class="pages-row"><span class="pages-row-title">Map tiles: cost and speed</span><span class="subtle cut">Page · 20 Dec 15:02 · text only</span></button>
+</section>
+<section aria-label="web-shop">
+<p class="pages-group"><span class="cut">web-shop</span><span class="num">3</span></p>
+<button type="button" class="pages-row"><span class="pages-row-title">Prices page: three ways</span><span class="subtle cut">Page · 09:33</span></button>
+<button type="button" class="pages-row"><span class="pages-row-title">Cookie banner: result</span><span class="subtle cut">Verdict · 08:50 · Cookie banner for the shop</span></button>
+<button type="button" class="pages-row"><span class="pages-row-title">Which tool sends the mails</span><span class="subtle cut">Page · 29 Dec 14:10</span></button>
+</section>
+<section aria-label="blog">
+<p class="pages-group"><span class="cut">blog</span><span class="num">2</span></p>
+<button type="button" class="pages-row"><span class="pages-row-title">Smaller pictures: result</span><span class="subtle cut">Verdict · 3 Jan 16:18 · kept · Compress the pictures of the blog</span></button>
+<button type="button" class="pages-row"><span class="pages-row-title">Search in the blog: result</span><span class="subtle cut">Verdict · 22 Dec 12:28 · text only · Search in the blog</span></button>
+</section></div><article class="pages-view">
+<header class="pages-view-head">
+<div class="pages-view-name">
+<h2 class="t-title">Rain radar: how it could look</h2>
+<p class="subtle">Plan · 09:36 · Rain radar on the map</p></div>
+<div class="pages-actions">
+<button type="button" class="btn">Go to Session</button>
+<button type="button" class="btn" aria-pressed="false">Keep</button><a class="btn">Open Full Page</a><a class="btn btn-primary">Answer</a></div>
+</header>
+<div class="" data-example="page"></div></article></div></div></div>
+</main>
+</div>
+<h2>History</h2>
+<p>Finished agents. After 7 days only the context stays.</p>
+<div class="example example-screen" inert>
+<main class="main" data-full="false">
+<header class="head">
+<h1 class="t-title">History</h1>
+<p class="cut">6 finished agents. After 7 days only the context stays</p>
+</header>
+<div class="scroll">
+<div class="pad">
+<div class="history-tools">
+<label class="history-all">
+<input class="check" type="checkbox">Select all</label>
+<button type="button" class="btn btn-danger" disabled="">Delete 0</button></div>
+<section aria-label="Last 7 Days">
+<h2 class="history-group-name">Last 7 Days <span class="num">3</span></h2>
+<table class="table history-table">
+<tbody>
+<tr class="history-row">
+<td class="history-tick">
+<input class="check" aria-label="Select Cookie banner for the shop" type="checkbox"></td>
+<td>
+<button type="button" class="history-title"><span class="history-name cut">Cookie banner for the shop</span><span class="subtle cut"><span class="word" data-word="DONE">DONE</span> One banner, two buttons, no tracking before a yes.</span></button></td>
+<td class="history-group muted"><span class="history-cell cut">web-shop</span></td>
+<td class="history-ended muted">Ended Today</td>
+<td class="history-ids subtle"><code class="history-cell cut">0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code></td>
+<td class="history-end">
+<div class="history-actions"><a>Verdict</a>
+<div class="copy-row"><span class="t-small copy-label">Resume</span><code class="copy-text">claude --resume 0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code>
+<button type="button" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v13H8zM16 8V3H3v13h5"></path></svg>Copy resume</button></div>
+<button type="button" class="btn">Resume</button></div></td></tr>
+<tr class="history-row">
+<td class="history-tick">
+<input class="check" aria-label="Select Compress the pictures of the blog" type="checkbox"></td>
+<td>
+<button type="button" class="history-title"><span class="history-name cut">Compress the pictures of the blog</span><span class="subtle cut"><span class="word" data-word="PASS">PASS</span> 41 pictures, 9.2 MB to 2.1 MB, no visible change.</span></button></td>
+<td class="history-group muted"><span class="history-cell cut">blog</span></td>
+<td class="history-ended muted">Ended Yesterday</td>
+<td class="history-ids subtle"><code class="history-cell cut">0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code></td>
+<td class="history-end">
+<div class="history-actions"><a>Verdict</a>
+<div class="copy-row"><span class="t-small copy-label">Resume</span><code class="copy-text">claude --resume 0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code>
+<button type="button" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v13H8zM16 8V3H3v13h5"></path></svg>Copy resume</button></div>
+<button type="button" class="btn">Resume</button></div></td></tr>
+<tr class="history-row">
+<td class="history-tick">
+<input class="check" aria-label="Select Wind speed in the forecast" type="checkbox"></td>
+<td>
+<button type="button" class="history-title"><span class="history-name cut">Wind speed in the forecast</span><span class="subtle cut"><span class="word" data-word="PASS">PASS</span> Shows km/h, 14 tests pass.</span></button></td>
+<td class="history-group muted"><span class="history-cell cut">weather-app</span></td>
+<td class="history-ended muted">Ended 1 Jan</td>
+<td class="history-ids subtle"><code class="history-cell cut">0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code></td>
+<td class="history-end">
+<div class="history-actions">
+<div class="copy-row"><span class="t-small copy-label">Resume</span><code class="copy-text">claude --resume 0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code>
+<button type="button" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v13H8zM16 8V3H3v13h5"></path></svg>Copy resume</button></div>
+<button type="button" class="btn">Resume</button></div></td></tr>
+</tbody>
+</table>
+</section>
+<section aria-label="Older, Context Only">
+<h2 class="history-group-name">Older, Context Only <span class="num">3</span></h2>
+<table class="table history-table">
+<tbody>
+<tr class="history-row">
+<td class="history-tick">
+<input class="check" aria-label="Select Move the shop to the new server" type="checkbox"></td>
+<td>
+<button type="button" class="history-title"><span class="history-name cut">Move the shop to the new server</span><span class="subtle cut"><span class="word" data-word="BLOCKED">BLOCKED</span> Waits for the new address.</span></button></td>
+<td class="history-group muted"><span class="history-cell cut">web-shop</span></td>
+<td class="history-ended muted">Ended 26 Dec</td>
+<td class="history-ids subtle"><code class="history-cell cut">0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code></td>
+<td class="history-end">
+<div class="history-actions">
+<div class="copy-row"><span class="t-small copy-label">Resume</span><code class="copy-text">claude --resume 0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code>
+<button type="button" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v13H8zM16 8V3H3v13h5"></path></svg>Copy resume</button></div>
+<button type="button" class="btn">Resume</button></div></td></tr>
+<tr class="history-row">
+<td class="history-tick">
+<input class="check" aria-label="Select Search in the blog" type="checkbox"></td>
+<td>
+<button type="button" class="history-title"><span class="history-name cut">Search in the blog</span><span class="subtle cut"><span class="word" data-word="PASS">PASS</span> Finds a word in 12 ms.</span></button></td>
+<td class="history-group muted"><span class="history-cell cut">blog</span></td>
+<td class="history-ended muted">Ended 22 Dec</td>
+<td class="history-ids subtle"><code class="history-cell cut">0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code></td>
+<td class="history-end">
+<div class="history-actions"><a>Verdict</a>
+<div class="copy-row"><span class="t-small copy-label">Resume</span><code class="copy-text">claude --resume 0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code>
+<button type="button" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v13H8zM16 8V3H3v13h5"></path></svg>Copy resume</button></div>
+<button type="button" class="btn">Resume</button></div></td></tr>
+<tr class="history-row">
+<td class="history-tick">
+<input class="check" aria-label="Select Weather icons" type="checkbox"></td>
+<td>
+<button type="button" class="history-title"><span class="history-name cut">Weather icons</span></button></td>
+<td class="history-group muted"><span class="history-cell cut">weather-app</span></td>
+<td class="history-ended muted">Ended 19 Dec</td>
+<td class="history-ids subtle"><code class="history-cell cut">0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code></td>
+<td class="history-end">
+<div class="history-actions">
+<div class="copy-row"><span class="t-small copy-label">Resume</span><code class="copy-text">claude --resume 0f3c2b1a-7788-4c1d-9e2f-0123456789ab</code>
+<button type="button" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v13H8zM16 8V3H3v13h5"></path></svg>Copy resume</button></div>
+<button type="button" class="btn">Resume</button></div></td></tr>
+</tbody>
+</table>
+</section></div></div>
+</main>
+</div>
+<h2>Prompt Audit</h2>
+<p>One row for each place with rules.</p>
+<div class="example example-screen" inert>
+<main class="main" data-full="false">
+<header class="head">
+<h1 class="t-title">Prompt Audit</h1>
+<p class="cut">Checks the rules and skills of every project against the model you use</p>
+<button type="button" class="btn">Audit All 4</button>
+</header>
+<div class="scroll">
+<div class="pad">
+<table class="table">
+<thead>
+<tr>
+<th scope="col">Place</th>
+<th scope="col" class="table-wide">Rules</th>
+<th scope="col">Last Check</th>
+<th scope="col">Result</th>
+<th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+<tbody>
+<tr>
+<td><b>Global rules</b></td>
+<td class="muted table-wide">Global rules, 9 skills</td>
+<td>Today 9:12 AM</td>
+<td><span class="state" data-state="needs">Needs Your Yes</span></td>
+<td>
+<div class="table-actions">
+<button type="button" class="btn btn-primary" aria-label="Approve Global rules">Approve</button>
+<button type="button" class="btn" aria-label="Open Global rules">Open</button></div></td></tr>
+<tr>
+<td><b>Web Shop</b></td>
+<td class="muted table-wide">1 skill, 6 KB</td>
+<td>Not yet</td>
+<td><span class="state" data-state="working">Checking</span></td>
+<td>
+<div class="table-actions">
+<button type="button" class="btn" aria-label="Open Web Shop">Open</button></div></td></tr>
+<tr>
+<td><b>Weather App</b></td>
+<td class="muted table-wide">3 KB</td>
+<td>Today 9:09 AM</td>
+<td><span class="state" data-state="ready">Nothing to Change</span></td>
+<td>
+<div class="table-actions"></div></td></tr>
+<tr>
+<td><b>Blog</b></td>
+<td class="muted table-wide">2 KB</td>
+<td>Today 9:15 AM</td>
+<td><span class="state" data-state="ready">Changed</span></td>
+<td>
+<div class="table-actions"></div></td></tr>
+</tbody>
+</table>
+<p class="table-note subtle">Two run at a time while RAM is free. Nothing changes before you approve it.</p></div></div>
+</main>
+</div>
+<h2>Projects</h2>
+<p>Every folder that was used.</p>
+<div class="example example-screen" inert>
+<main class="main" data-full="false">
+<header class="head">
+<h1 class="t-title">Projects</h1>
+<p class="cut">Every folder you used with Claude since 5 December</p>
+</header>
+<div class="scroll">
+<div class="pad">
+<table class="table">
+<thead>
+<tr>
+<th scope="col">Project</th>
+<th scope="col">Now</th>
+<th scope="col">Last Used</th>
+<th scope="col" class="num table-wide">Prompts This Month</th>
+<th scope="col" class="table-wide">Rules</th>
+<th scope="col"><span class="sr-only">Start</span></th></tr></thead>
+<tbody>
+<tr>
+<td><b>Web Shop</b><span class="table-folder mono" aria-hidden="true">/work/repos/web-shop</span></td>
+<td><span class="state" data-state="needs">Needs You</span></td>
+<td>Today</td>
+<td class="num table-wide">64</td>
+<td class="muted table-wide">1 skill, 6 KB</td>
+<td>
+<button type="button" class="btn">Run Here</button></td></tr>
+<tr>
+<td><b>Weather App</b><span class="table-folder mono" aria-hidden="true">/work/repos/weather-app</span></td>
+<td><span class="state" data-state="working">1 Running</span></td>
+<td>Today</td>
+<td class="num table-wide">41</td>
+<td class="muted table-wide">3 KB</td>
+<td>
+<button type="button" class="btn">Run Here</button></td></tr>
+<tr>
+<td><b>Blog</b><span class="table-folder mono" aria-hidden="true">/work/repos/blog</span></td>
+<td><span class="state">Quiet</span></td>
+<td>Today</td>
+<td class="num table-wide">22</td>
+<td class="muted table-wide">2 KB</td>
+<td>
+<button type="button" class="btn">Run Here</button></td></tr>
+<tr>
+<td><b>This Mac</b><span class="table-folder mono" aria-hidden="true">/work</span></td>
+<td><span class="state">Quiet</span></td>
+<td>Yesterday</td>
+<td class="num table-wide">18</td>
+<td class="muted table-wide">Global rules, 9 skills</td>
+<td>
+<button type="button" class="btn">Run Here</button></td></tr>
+<tr>
+<td><b>Recipe Bot</b><span class="table-folder mono" aria-hidden="true">/work/repos/recipe-bot</span></td>
+<td><span class="state" data-state="working">1 Running</span></td>
+<td>Yesterday</td>
+<td class="num table-wide">12</td>
+<td class="muted table-wide">None</td>
+<td>
+<button type="button" class="btn">Run Here</button></td></tr>
+<tr>
+<td><b>Travel Notes</b><span class="table-folder mono" aria-hidden="true">/work/repos/travel-notes</span></td>
+<td><span class="state" data-state="needs">Needs You</span></td>
+<td>1 Jan</td>
+<td class="num table-wide">5</td>
+<td class="muted table-wide">None</td>
+<td>
+<button type="button" class="btn">Run Here</button></td></tr>
+</tbody>
+</table></div></div>
+</main>
+</div>
+<h2>Popup, terminal</h2>
+<p>Only the terminal below the head.</p>
+<div class="example" inert>
+<div class="popup" role="dialog" aria-modal="true" aria-label="The login page is broken after the update">
+<header class="popup-head"><svg class="glyph" viewBox="0 0 16 16" data-look="needs" role="img" aria-label="Needs You"><path d="M2 2.5h12v8.6H8.6L5.2 14v-2.9H2z"></path></svg>
+<h2 class="popup-title t-title cut">The login page is broken after the update</h2><span class="popup-where cut" data-look="needs">Needs You, 2m</span><span class="grow"></span>
+<div class="tabs" role="group" aria-label="Run view">
+<button type="button" aria-pressed="false">Overview</button>
+<button type="button" aria-pressed="true">Terminal</button></div>
+<select class="input popup-move" aria-label="Move to another project"><option>Web Shop</option></select>
+<button type="button" class="btn">Stop</button>
+<button type="button" class="btn">Open in herdr</button>
+<button type="button" class="icon-btn" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</header>
+<div class="popup-terminal">
+<div class="terminal-host"><pre class="popup-screen">~/web-shop · Opus 5.6 · high
 
-<nav class="tabbar material" aria-label="Tabs">
-  <a href="#overview" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a>
-  <a href="#clients"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>Clients</a>
-  <a href="#deals"><svg class="icon" aria-hidden="true"><use href="#i-deals"/></svg>Deals</a>
-  <a href="#meetings"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>Meetings</a>
-  <a href="#parts"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Parts</a>
+&gt; The login page is broken after the update
+
+● I read the login page and the last update first.
+
+● Read(src/login/session.ts)
+  ⎿  84 lines
+
+● The update renamed the cookie from shop_session to shop_login, so every login was dropped at once.
+  I read both names for 30 days, then only the new one. A test covers both.
+
+● Update(src/login/session.ts)
+  ⎿  Added 6 lines, removed 1 line
+     18 -  const login = cookies.get("shop_login");
+     18 +  const login = cookies.get("shop_login") ?? cookies.get("shop_session");
+     19 +  if (login &amp;&amp; !cookies.has("shop_login")) keepLoginUnderNewName(login);
+
+● Bash(npm test)
+  ⎿  Test Files  9 passed (9)
+          Tests  42 passed (42)
+
+● Verdict: PASS. Login works again, for old and new cookies. Nobody has to log in a second time.
+  Push the fix to main?
+
+❯ 1. Yes
+  2. No
+  3. Type something
+
+Enter to select · Esc to cancel</pre></div></div></div>
+</div>
+<h2>Popup, overview</h2>
+<p>The result first, then what the agent needs.</p>
+<div class="example" inert>
+<div class="popup" role="dialog" aria-modal="true" aria-label="Morning News">
+<header class="popup-head"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg>
+<h2 class="popup-title t-title cut">Morning News</h2><span class="popup-where cut" data-look="ready">Finished 8:06 AM, asleep, press Enter to wake it</span><span class="grow"></span>
+<div class="tabs" role="group" aria-label="Run view">
+<button type="button" aria-pressed="true">Overview</button>
+<button type="button" aria-pressed="false">Terminal</button></div>
+<select class="input popup-move" aria-label="Move to another project"><option>Blog</option></select>
+<button type="button" class="btn">Done</button>
+<button type="button" class="btn">Open in herdr</button>
+<button type="button" class="icon-btn" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</header>
+<div class="popup-overview">
+<div class="popup-main">
+<p class="popup-big"><b class="word" data-word="DONE">DONE </b>Three stories fit your blog. The first one is about faster page loads.</p>
+<section>
+<h3>What I need from you</h3>
+<p>Nothing.</p>
+</section>
+<section class="popup-story popup-older">
+<h3>Older results of this button</h3><ol>
+<li><time>Yesterday 8:05 AM</time><span>DONE: Two stories fit your blog.</span></li>
+<li><time>2 Jan</time><span>DONE: Nothing new today.</span></li></ol>
+</section></div>
+<section class="popup-pages" aria-label="Pages">
+<h3>Pages</h3>
+<ul>
+<li><span>Latest Lavish Page</span><a>Before and after, side by side</a><time>9:37 AM</time></li>
+</ul>
+</section></div></div>
+</div>
+<h2>Popup, ticket with parts</h2>
+<p>The parts are one row above the terminal.</p>
+<div class="example" inert>
+<div class="popup" role="dialog" aria-modal="true" aria-label="Session Add CSV export to the reports page" data-parts="row">
+<header class="popup-head"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg>
+<h2 class="popup-title t-title cut">Add CSV export to the reports page</h2><span class="popup-where cut" data-look="working">web-shop, Working</span><span class="grow"></span>
+<div class="tabs" role="tablist" aria-label="Session view">
+<button type="button" role="tab" aria-selected="false">Overview</button>
+<button type="button" role="tab" aria-selected="true">Terminal</button>
+<button type="button" role="tab" aria-selected="false">Details</button></div>
+<button type="button" class="btn" aria-expanded="false">Pause</button>
+<button type="button" class="btn">Done</button>
+<button type="button" class="icon-btn" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</header>
+<nav class="popup-parts" aria-label="Tickets">
+<h3>Ticket</h3>
+<button type="button" class="popup-part" aria-current="true"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="popup-part-text"><b>Add CSV export to the reports page</b><small>Orchestrator</small></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="current"></i><i data-step="ahead"></i><i data-step="ahead"></i></span></button>
+<h3>Tickets, 1 of 3 finished</h3>
+<button type="button" class="popup-part"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="popup-part-text"><b>Export API</b><small>Final</small></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="passed"></i><i data-step="passed"></i><i data-step="final"></i></span></button>
+<button type="button" class="popup-part"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="popup-part-text"><b>CSV button</b><small>Working</small></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="current"></i><i data-step="ahead"></i><i data-step="ahead"></i></span></button>
+<button type="button" class="popup-part"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg><span class="popup-part-text"><b>End-to-end test</b><small>Backlog</small></span><span class="steps" aria-hidden="true"><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i></span></button>
+<div class="popup-parts-foot">
+<button type="button" class="btn btn-quiet">Stop workers</button></div>
 </nav>
+<div class="popup-terminal" role="tabpanel">
+<div class="terminal-host"><pre class="popup-screen">~/web-shop · Opus 5.6 · high
 
-<script>
-/* Reference behavior only: theme, toolbar material, segments, search clear, chart hover. Not served under the board CSP. */
-(() => {
-  const root = document.documentElement;
-  const KEY = 'tali-theme';
-  const ORDER = ['auto', 'light', 'dark'];
-  const read = () => { try { return localStorage.getItem(KEY) || 'auto'; } catch { return 'auto'; } };
-  const theme = (t) => {
-    if (t === 'auto') root.removeAttribute('data-theme'); else root.dataset.theme = t;
-    try { localStorage.setItem(KEY, t); } catch {}
-    document.querySelectorAll('[data-theme-seg] button').forEach((b) => b.setAttribute('aria-pressed', String(b.value === t)));
-    const c = document.getElementById('theme-cycle');
-    c.setAttribute('aria-label', 'Appearance: ' + t[0].toUpperCase() + t.slice(1));
-  };
-  theme(read());
-  document.querySelector('[data-theme-seg]').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) theme(b.value); });
-  document.getElementById('theme-cycle').addEventListener('click', () => theme(ORDER[(ORDER.indexOf(read()) + 1) % 3]));
+&gt; The login page is broken after the update
 
-  document.querySelectorAll('.seg:not([data-theme-seg])').forEach((s) => s.addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    const on = b.hasAttribute('aria-selected') ? 'aria-selected' : 'aria-pressed';
-    s.querySelectorAll('button').forEach((x) => x.setAttribute(on, String(x === b)));
-  }));
+● I read the login page and the last update first.
 
-  const bar = document.getElementById('toolbar');
-  const edge = () => { const y = scrollY > 0; bar.classList.toggle('material', y); bar.classList.toggle('scrolled', y); };
-  addEventListener('scroll', edge, { passive: true }); edge();
+● Read(src/login/session.ts)
+  ⎿  84 lines
 
-  document.querySelectorAll('.search').forEach((s) => {
-    const i = s.querySelector('input'); const c = s.querySelector('.clear');
-    c.addEventListener('click', () => { i.value = ''; i.focus(); });
-    i.addEventListener('keydown', (e) => { if (e.key === 'Escape') i.value = ''; });
-  });
-  addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); document.querySelector('.toolbar input').focus(); } });
+● The update renamed the cookie from shop_session to shop_login, so every login was dropped at once.
+  I read both names for 30 days, then only the new one. A test covers both.
 
-  /* Chart: nearest month under the pointer, a 1px rule, an active dot and the tooltip (§9). */
-  const months = ['Nov 2025', 'Dec 2025', 'Jan 2026', 'Feb 2026', 'Mar 2026', 'Apr 2026', 'May 2026', 'Jun 2026', 'Jul 2026', 'Aug 2026', 'Sep 2026', 'Oct 2026'];
-  const vals = [2.9, 3.1, 3.0, 3.4, 3.3, 3.8, 3.7, 4.0, 4.3, 4.1, 4.5, 4.82];
-  const plot = document.getElementById('plot');
-  const rule = plot.querySelector('.rule'); const pt = plot.querySelector('.pt'); const tip = plot.querySelector('.tip');
-  let at = -1;
-  const show = (i) => {
-    at = Math.max(0, Math.min(11, i));
-    const x = ((at + 0.5) / 12) * plot.clientWidth;
-    const y = (20 + (5 - vals[at]) * (170 / 3)) / 220 * plot.clientHeight;
-    rule.style.left = pt.style.left = x + 'px'; pt.style.top = y + 'px'; tip.style.top = y + 'px';
-    tip.style.left = Math.max(64, Math.min(plot.clientWidth - 64, x)) + 'px';
-    tip.firstElementChild.textContent = months[at];
-    tip.lastElementChild.textContent = 'Rp ' + String(vals[at]).replace('.', ',') + ' miliar';
-    rule.hidden = pt.hidden = tip.hidden = false;
-  };
-  const hide = () => { rule.hidden = pt.hidden = tip.hidden = true; at = -1; };
-  plot.addEventListener('pointermove', (e) => show(Math.floor(((e.clientX - plot.getBoundingClientRect().left) / plot.clientWidth) * 12)));
-  plot.addEventListener('pointerleave', hide);
-  plot.addEventListener('blur', hide);
-  plot.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); show(at < 0 ? 11 : at + (e.key === 'ArrowRight' ? 1 : -1)); }
-    if (e.key === 'Escape') hide();
-  });
-})();
-</script>
+● Update(src/login/session.ts)
+  ⎿  Added 6 lines, removed 1 line
+     18 -  const login = cookies.get("shop_login");
+     18 +  const login = cookies.get("shop_login") ?? cookies.get("shop_session");
+     19 +  if (login &amp;&amp; !cookies.has("shop_login")) keepLoginUnderNewName(login);
+
+● Bash(npm test)
+  ⎿  Test Files  9 passed (9)
+          Tests  42 passed (42)
+
+● Verdict: PASS. Login works again, for old and new cookies. Nobody has to log in a second time.
+  Push the fix to main?
+
+❯ 1. Yes
+  2. No
+  3. Type something
+
+Enter to select · Esc to cancel</pre></div></div></div>
+</div>
+<h2>Popup, overview of a ticket</h2>
+<p>The parts are a list on the left.</p>
+<div class="example" inert>
+<div class="popup" role="dialog" aria-modal="true" aria-label="Session Add CSV export to the reports page" data-parts="side">
+<header class="popup-head"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg>
+<h2 class="popup-title t-title cut">Add CSV export to the reports page</h2><span class="popup-where cut" data-look="working">web-shop, Working</span><span class="grow"></span>
+<div class="tabs" role="tablist" aria-label="Session view">
+<button type="button" role="tab" aria-selected="true">Overview</button>
+<button type="button" role="tab" aria-selected="false">Terminal</button>
+<button type="button" role="tab" aria-selected="false">Details</button></div>
+<button type="button" class="btn" aria-expanded="false">Pause</button>
+<button type="button" class="btn">Done</button>
+<button type="button" class="icon-btn" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</header>
+<nav class="popup-parts" aria-label="Tickets">
+<h3>Ticket</h3>
+<button type="button" class="popup-part" aria-current="true"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="popup-part-text"><b>Add CSV export to the reports page</b><small>Orchestrator</small></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="current"></i><i data-step="ahead"></i><i data-step="ahead"></i></span></button>
+<h3>Tickets, 1 of 3 finished</h3>
+<button type="button" class="popup-part"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="popup-part-text"><b>Export API</b><small>Final</small></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="passed"></i><i data-step="passed"></i><i data-step="final"></i></span></button>
+<button type="button" class="popup-part"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="popup-part-text"><b>CSV button</b><small>Working</small></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="current"></i><i data-step="ahead"></i><i data-step="ahead"></i></span></button>
+<button type="button" class="popup-part"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg><span class="popup-part-text"><b>End-to-end test</b><small>Backlog</small></span><span class="steps" aria-hidden="true"><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i></span></button>
+<div class="popup-parts-foot">
+<button type="button" class="btn btn-quiet">Stop workers</button></div>
+</nav>
+<div class="popup-overview" role="tabpanel">
+<div class="popup-main">
+<div>
+<p class="popup-big mono">Waiting for the CSV button</p></div>
+<div role="group" aria-label="All Tickets">
+<h3>All Tickets</h3>
+<button type="button" class="popup-ticket" data-ask="false"><svg class="glyph" viewBox="0 0 16 16" data-look="ready" role="img" aria-label="Ready to Read"><path d="m2.8 8.4 3.4 3.4 7-7.4"></path></svg><span class="popup-ticket-title cut">Export API</span><span class="muted cut"></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="passed"></i><i data-step="passed"></i><i data-step="final"></i></span><span class="subtle">Final</span><span class="subtle num"></span></button>
+<button type="button" class="popup-ticket" data-ask="false"><svg class="glyph" viewBox="0 0 16 16" data-look="working" role="img" aria-label="Working"><path d="M2 3h3v10h-3zM6.5 3h3v5h-3zM11 3h3v8h-3z"></path></svg><span class="popup-ticket-title cut">CSV button</span><span class="muted cut"></span><span class="steps" aria-hidden="true"><i data-step="passed"></i><i data-step="current"></i><i data-step="ahead"></i><i data-step="ahead"></i></span><span class="subtle">Working</span><span class="subtle num"></span></button>
+<button type="button" class="popup-ticket" data-ask="false"><svg class="glyph" viewBox="0 0 16 16" data-look="queued" role="img" aria-label="Queued"><path d="M2 6.5h3v3h-3zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3z"></path></svg><span class="popup-ticket-title cut">End-to-end test</span><span class="muted cut"></span><span class="steps" aria-hidden="true"><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i><i data-step="ahead"></i></span><span class="subtle">Backlog</span><span class="subtle num"></span></button></div>
+<section class="popup-story" aria-label="What Happened">
+<h3>What Happened</h3><ol>
+<li><time>09:39</time><span data-turn="true"><span>Needs you: your reply</span></span></li>
+<li><time>09:25</time><span data-turn="false"><span>Started</span></span></li></ol>
+</section></div>
+<section class="popup-pages" aria-label="Pages">
+<h3>Pages</h3>
+<ul>
+<li><span>Latest Lavish Page</span><a>Before and after, side by side</a><time>9:37 AM</time></li>
+</ul>
+</section></div></div>
+</div>
+<h2>Small sheet</h2>
+<p>For one form.</p>
+<div class="example example-sheet" inert>
+<div class="sheet" role="dialog" aria-modal="true">
+<form class="sheet-form">
+<h2 class="sheet-title">Shop Report</h2>
+<div class="field">
+<label>Name</label>
+<input value="Shop Report"></div>
+<div class="field">
+<label>Runs in</label>
+<select><option>Web Shop</option></select></div>
+<div class="field">
+<label>Prompt</label>
+<div class="slash-field">
+<textarea rows="2" placeholder="Type / for skills">/shop-report today</textarea></div></div>
+<div class="repeat">
+<label class="repeat-switch">Repeat by Itself
+<input class="switch" type="checkbox" checked=""></label>
+<div class="repeat-times">
+<div class="field">
+<label>How Often</label>
+<select><option>Every 3 hours</option></select></div>
+<div class="field">
+<label>From</label>
+<input type="time" value="10:00"></div>
+<div class="field">
+<label>Until</label>
+<input type="time" value="22:00"></div></div>
+<div class="repeat-days" role="group" aria-label="Days">
+<button type="button" class="day" aria-label="Monday" aria-pressed="true">Mon</button>
+<button type="button" class="day" aria-label="Tuesday" aria-pressed="true">Tue</button>
+<button type="button" class="day" aria-label="Wednesday" aria-pressed="true">Wed</button>
+<button type="button" class="day" aria-label="Thursday" aria-pressed="true">Thu</button>
+<button type="button" class="day" aria-label="Friday" aria-pressed="true">Fri</button>
+<button type="button" class="day" aria-label="Saturday" aria-pressed="false">Sat</button>
+<button type="button" class="day" aria-label="Sunday" aria-pressed="false">Sun</button></div>
+<p aria-live="polite">A normal day: 10 AM, 1 PM, 4 PM, 7 PM and 10 PM, Monday to Friday.</p>
+<div class="repeat-rules t-small subtle">
+<p>Press it yourself, and the count starts again from there.</p>
+<p>Lid closed: nothing starts. Open it, and one run starts, not all the missed ones.</p>
+<p>It never runs twice at the same time, and it waits until enough RAM is free.</p>
+<p>It asks you before it pushes, merges, deploys or publishes.</p></div></div>
+<div class="sheet-actions button-actions">
+<button type="button" class="btn btn-quiet" data-first="true">Delete Button</button>
+<button type="button" class="btn">Cancel</button>
+<button type="submit" class="btn btn-primary">Save Button</button></div>
+</form></div>
+</div>
+</div>
 </body>
 </html>

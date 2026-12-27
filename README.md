@@ -5,7 +5,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/taskboard-dark.svg">
-    <img src="docs/media/taskboard-light.svg" width="100%" alt="Animation: you type a prompt without a folder and press Run, the board finds the project and starts it. A button starts a second run. One run asks a question, you answer Yes with one click. Both results land under Ready to Read, and quiet runs go to sleep and give the RAM back.">
+    <img src="docs/media/taskboard-light.svg" width="100%" alt="Animation: you type a prompt without a folder and press Run, the board finds the project and starts it. A button starts a second run. One run asks a question, you answer Yes with one click. On the Board its card moves from Working to Final by itself. You open another card, its real terminal comes up, and you type one more wish. Both results land under Ready to Read, and quiet runs go to sleep and give the RAM back.">
   </picture>
 </p>
 
@@ -20,6 +20,9 @@
 | Work you start waits in the queue until extra RAM is free | It starts at 12% free RAM. Only automatic work waits longer |
 | Your own terminal sessions are a plain list | You see their question and result, and answer from the board |
 | Open each session to find its result | Needs You and Ready to Read, on one page |
+| The Board shows only tickets | Every agent has one card, also the sessions you opened yourself. The card moves by itself |
+| A session opens in a small window with a text field | One large popup with only the terminal. The cursor is already in it |
+| Plan and verdict pages pile up | After 7 days without use only the text stays, and `tb find` searches it |
 | Finished sessions keep their RAM | They sleep after 10 quiet minutes and use about 4 MB |
 | Free RAM on the screen can be old | It updates by itself every few seconds |
 | The model is fixed in the program | Pick model and effort on the board, or with `tb model` |
@@ -30,7 +33,7 @@
 
 ### Send work without picking a folder
 
-Write the prompt and press Run (⌘↵). Two votes look for the project: the words of your earlier prompts, and one short question to Claude Haiku.
+The line at the bottom of the first screen is always there. Write the prompt and press Run (⌘↵). Two votes look for the project: the words of your earlier prompts, and one short question to Claude Haiku.
 
 - **Both agree:** the run starts. For 4 seconds you can still stop it or pick another project.
 - **They don't agree, or the prompt can touch something live:** the board shows the three most likely projects and waits for your pick.
@@ -56,21 +59,57 @@ A button is a saved prompt with its project. Press it when you need it, or let i
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/home-dark.webp">
-  <img src="docs/media/home-light.webp" width="100%" alt="Home: the box to send work, six buttons, three running sessions, two questions with answer buttons, two results and one reminder">
+  <img src="docs/media/home-light.webp" width="100%" alt="The screen Agents: four agents that need you, most of them with answer buttons, two results, four running agents, two that wait for RAM and one reminder. At the bottom the command line with five buttons">
 </picture>
 
 - **Needs You** shows each question. Click an answer or write your own. The Mac plays one sound when something needs you, and no sound for the rest.
 - **Ready to Read** shows each finished run with its result in one line. If the run changed code, one click tells it to commit and push.
 - **Running** shows what each session does now, its RAM and its time. Sessions you opened yourself in herdr are in the list. The board never stops or moves them.
+- **Keys:** `N` opens the next one that needs you, `B` the Board, `/` the command line. In the popup `T` switches Overview and Terminal.
+
+### See every agent on the Board
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/board-dark.webp">
+  <img src="docs/media/board-light.webp" width="100%" alt="The Board with the columns Backlog, Planning, Working, Reviewing and Final and one card for each agent. Two cards wait for RAM, four need you, one ticket has three workers, three are finished">
+</picture>
+
+Each agent has one card, in the column of its step. The card moves by itself.
+
+| Column | What is in it |
+|---|---|
+| Backlog | It waits for RAM or for its turn |
+| Planning | It asks you or shows a page, and it has changed no project file yet |
+| Working | It works |
+| Reviewing | A review helper runs, or a page waits for you after changes |
+| Final | It is finished and ready to read |
 
 ### Open the real session
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/terminal-dark.webp">
-  <img src="docs/media/terminal-light.webp" width="100%" alt="A session with its live terminal: Claude Code fixed the login page, ran the tests and asks to push">
+  <img src="docs/media/terminal-light.webp" width="100%" alt="The popup of a session with only its live terminal: Claude Code fixed the login page, ran the tests and asks to push">
 </picture>
 
-Click a run to see its live terminal, type into it, or open the same session in [herdr](https://herdr.dev). It is one session everywhere, so you can start on the board and go on in your terminal.
+Click a run or a card. A large popup opens with only the terminal, and you can type at once. `Esc` closes it. After you typed or clicked in the terminal, `Esc` goes to Claude, and `Shift Esc` closes the popup.
+
+The second tab, Overview, is the short version: what the agent does or did, with links to its verdict, its plan and its latest page.
+
+You can also open the same session in [herdr](https://herdr.dev). It is one session everywhere, so you can start on the board and go on in your terminal.
+
+### Find old plans and results
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/pages-dark.webp">
+  <img src="docs/media/pages-light.webp" width="100%" alt="The screen Pages: a list of plans and verdicts by project, some with only their text left, and one open verdict that is kept for good">
+</picture>
+
+**Pages** lists the plan and verdict pages of your sessions. After 7 days without a change or a look, the page file goes. Its text, links and data, your answers and the result stay in the database.
+
+- `tb find "words"` finds them, also when the page is gone.
+- **Keep** holds a page for good.
+- The first cleanup runs one day after the first start of this version.
+- **History** keeps every row. Only the last terminal screen goes after 7 days.
 
 ### Check your prompts when a new model comes out
 
@@ -147,12 +186,7 @@ Then open http://127.0.0.1:7777 (or run `tb open`). For the full-screen window, 
 
 ## Bigger jobs: tickets and the First mate
 
-A run is one prompt. For work that needs a plan, press New on the Board. A ticket moves itself through five columns. Only you press Done, and then you find it under History.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/board-dark.webp">
-  <img src="docs/media/board-light.webp" width="100%" alt="The board with the columns Backlog, Planning, Working, Reviewing and Final. One ticket has three workers, one ticket waits for its plan page">
-</picture>
+A run is one prompt. For work that needs a plan, press New on the Board. A ticket moves its own card with `tb phase`. Only you press Done, and then you find it under History.
 
 - **The First mate** plans the ticket on one page and waits for your approval. Then it works in parallel: each part that doesn't touch the files of another part gets its own helper inside the session, at most 4 at once.
 - **A part that needs another repo** gets its own session, with its own git worktree and branch `tb/<id>-<title>`.
@@ -164,15 +198,16 @@ A run is one prompt. For work that needs a plan, press New on the Board. A ticke
 | Command | What it does |
 |---|---|
 | `tb serve [--port N]`, `tb open` | run the board; open it in the browser |
-| `tb go [--in <project>] [--force] <prompt>` | send a run, like the box on Home. `--force` starts it although RAM is low |
+| `tb go [--in <project>] [--force] <prompt>` | send a run, like the command line on Agents. `--force` starts it although RAM is low |
 | `tb model [<model>] [<effort>]` | show or change the model of new sessions |
 | `tb new <title> [--repo <path>] [--prompt <text>]` | make a ticket |
 | `tb job --file <job.json>` | make a job of parallel parts |
 | `tb list`, `tb status` | sessions; running, queued, waiting, RAM |
 | `tb send <id> <text>`, `tb read <id> [--lines N]`, `tb done <id>` | talk to, read, or close a session |
+| `tb find <words>` | search results, answers and the text of pages, also of pages that are gone |
 | `tb priority <id> top\|up\|down` | change the order of the queue |
 | `tb stop <id>\|--all`, `tb pause [<id>] ["why"]`, `tb resume <id>\|--all ["message"]` | free the RAM and go on later; `tb resume <id>` on a Done ticket brings it back from History |
-| `tb remind "text" [--due YYYY-MM-DD\|tomorrow]` | a reminder on Home |
+| `tb remind "text" [--due YYYY-MM-DD\|tomorrow]` | a reminder on Agents |
 | `tb mate` | start (or show) the read-only helper that answers questions about your sessions |
 | `tb group list\|rename\|merge\|delete` | groups of repos |
 | `tb hooks install\|uninstall` | add or remove the Claude Code hooks |
@@ -195,7 +230,7 @@ Sessions are plain Claude Code, so they use the skills you have in `~/.claude/sk
 | | v1 (Node) | v2 (Rust) |
 |---|---|---|
 | Sessions | headless `claude -p` runs, output read from logs | real Claude Code sessions you can watch and type into |
-| Engine | a daemon with fixed phases and gates, about 64,000 lines with tests and scripts | one program: about 16,000 lines of Rust and 6,400 of React, with 18,000 lines of tests |
+| Engine | a daemon with fixed phases and gates, about 64,000 lines with tests and scripts | one program: about 18,400 lines of Rust and 6,700 of React, with 19,500 lines of tests |
 | RAM of the board | about 58 MB | about 14 MB |
 | How work starts | write a ticket | type, press a button, or let it repeat |
 
@@ -209,7 +244,7 @@ cd crates/tb/web && npx tsc --noEmit && npx vitest run
 ```
 
 - The tests use a fake herdr, so no real terminal and no `claude` session starts.
-- Tests are written first and fail before the code is there. The code was also broken on purpose in 71 places: the tests catch all 71.
+- Tests are written first and fail before the code is there. The code was also broken on purpose in 160 places: the tests catch all 160.
 - `scripts/install-git-hooks` adds a check before each push. It runs `scripts/leak-check`: gitleaks plus your own list of words that must never be pushed, one per line, in `~/.taskboard/leak-denylist.txt` (or `TB_DENYLIST`).
 - The product rules are in `docs/prd.md`, the look in `design/DESIGN.md`.
 - Every project, name and number in the pictures is made up.
