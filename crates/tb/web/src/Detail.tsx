@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
+import AgentFiles from "./AgentFiles";
 import AgentPages from "./AgentPages";
 import CopyText from "./CopyText";
 import { NeedButton, getNeedText } from "./NeedsYou";
@@ -18,6 +19,7 @@ interface DetailProps {
   groupName: string;
   mateUpdates: MateUpdate[];
   updatesVersion: number;
+  filesVersion: number;
   onOpenSession: (id: number) => void;
   onChanged: () => void;
   onClose: () => void;
@@ -135,7 +137,7 @@ function DetailFacts({ session }: { session: Session }) {
   );
 }
 
-export default function Detail({ session, sessionsById, groupName, mateUpdates, updatesVersion, onOpenSession, onChanged, onClose }: DetailProps) {
+export default function Detail({ session, sessionsById, groupName, mateUpdates, updatesVersion, filesVersion, onOpenSession, onChanged, onClose }: DetailProps) {
   const [chosenView, setChosenView] = useState<View | null>(null);
   const [first, setFirst] = useState({ sessionId: session.id, view: getFirstView(session) });
   if (first.sessionId !== session.id) setFirst({ sessionId: session.id, view: getFirstView(session) });
@@ -253,6 +255,7 @@ export default function Detail({ session, sessionsById, groupName, mateUpdates, 
             </button>
           ))}
         </div>
+        <AgentFiles key={session.id} query={`session=${session.id}`} filesVersion={filesVersion} />
         {session.queued && session.error && (
           <button type="button" className="btn" disabled={busy} onClick={() => runAction("retry")}>
             Retry

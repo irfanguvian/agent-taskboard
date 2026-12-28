@@ -155,6 +155,12 @@ CREATE TABLE IF NOT EXISTS file_edits (
   at INTEGER NOT NULL,
   PRIMARY KEY (root, claude_id)
 );
+CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  claude_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  UNIQUE(claude_id, path)
+);
 CREATE TABLE IF NOT EXISTS page_records (
   id TEXT PRIMARY KEY,
   path TEXT NOT NULL DEFAULT '',

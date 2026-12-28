@@ -9,6 +9,7 @@ use crate::checks::HookCall;
 use crate::control::tree_rss_kb;
 use crate::core::{Fail, Outcome};
 use crate::dispatch::UNKNOWN_QUESTION;
+use crate::files;
 use crate::herdr::{AgentState, HerdrPane};
 use crate::results::{self, Question};
 use crate::step::{self, Facts, NEW_OWN_ROUND_SQL, Turn};
@@ -300,6 +301,7 @@ impl App {
             "DELETE FROM own_sessions WHERE pane NOT IN (SELECT value FROM json_each(?1))",
             params![named(&|_| true)],
         )?;
+        files::forget_files_of_closed_talks(connection)?;
         changed_rows += connection.execute(
             "UPDATE own_sessions SET read_at = NULL WHERE read_at IS NOT NULL AND pane IN (SELECT value FROM json_each(?1))",
             params![named(&is_busy)],

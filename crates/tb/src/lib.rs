@@ -11,6 +11,7 @@ pub mod cli;
 mod control;
 pub mod core;
 mod dispatch;
+mod files;
 mod find;
 mod folders;
 mod groups;
@@ -73,6 +74,7 @@ pub struct Config {
     pub stale_secs: i64,
     pub first_tidy_secs: i64,
     pub wake: Arc<dyn system::WakeProbe>,
+    pub opener: PathBuf,
 }
 
 impl Config {
@@ -104,6 +106,7 @@ impl Config {
             stale_secs: 7 * 86_400,
             first_tidy_secs: 86_400,
             wake: Arc::new(system::AlwaysAwake),
+            opener: PathBuf::from("/usr/bin/open"),
         }
     }
 }

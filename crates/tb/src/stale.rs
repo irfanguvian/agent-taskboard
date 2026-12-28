@@ -427,7 +427,7 @@ fn remove_old_heavy_files(folder: PathBuf, changed_until: i64) -> std::io::Resul
     Ok(removed)
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

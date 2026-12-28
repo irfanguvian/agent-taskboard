@@ -61,6 +61,7 @@ const PARTS_BY_TOPIC = new Map<string, readonly Part[]>([
   ["audit", ["audit"]],
   ["ram", ["status"]],
   ["settings", ["settings"]],
+  ["files", []],
 ]);
 
 const EVENT_WAIT_MS = 100;
@@ -115,6 +116,7 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string } | null>(null);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [updatesVersion, setUpdatesVersion] = useState(0);
+  const [filesVersion, setFilesVersion] = useState(0);
   const latestOpen = useRef(0);
 
   const isMounted = useRef(true);
@@ -312,12 +314,14 @@ export default function App() {
     }
     events.addEventListener("changed", (event: MessageEvent) => {
       if (event.data === "updates" || !PARTS_BY_TOPIC.has(event.data)) setUpdatesVersion((version) => version + 1);
+      if (event.data === "files" || !PARTS_BY_TOPIC.has(event.data)) setFilesVersion((version) => version + 1);
       for (const part of getPartsOfTopic(event.data)) waitingParts.add(part);
       if (waitTimer === null) waitTimer = setTimeout(loadWaitingParts, EVENT_WAIT_MS);
     });
     events.addEventListener("open", () => {
       if (hasOpened) {
         refresh();
+        setFilesVersion((version) => version + 1);
         switchToNewBuild(() => window.location.reload());
       }
       hasOpened = true;
@@ -570,6 +574,7 @@ export default function App() {
           projects={projects}
           isInLine={audit?.places.some((place) => place.session_id === shownSession.id && place.result === "in_line") ?? false}
           firstView={openedView}
+          filesVersion={filesVersion}
           onMove={box.moveRun}
           onMoved={(moved) => shown.current.openedSessionId === shownSession.id && openSession(moved)}
           onChanged={refresh}
@@ -584,12 +589,13 @@ export default function App() {
           groupName={groupNames.get(shownSession.group_id) ?? ""}
           mateUpdates={firstMate?.updates ?? []}
           updatesVersion={updatesVersion}
+          filesVersion={filesVersion}
           onOpenSession={openSessionById}
           onChanged={refresh}
           onClose={() => openSession(null)}
         />
       )}
-      {openedPane !== null && <PaneSheet pane={openedPane} onChanged={refresh} onClose={() => setOpenedPane(null)} />}
+      {openedPane !== null && <PaneSheet pane={openedPane} filesVersion={filesVersion} onChanged={refresh} onClose={() => setOpenedPane(null)} />}
       {dialog === "new" && (
         <NewSheet onClose={() => setDialog(null)} onCreated={handleCreated} />
       )}

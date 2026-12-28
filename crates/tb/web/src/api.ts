@@ -94,6 +94,15 @@ export interface PageEntry {
   answer_url: string | null;
 }
 
+export interface AgentFile {
+  id: number;
+  kind: "md" | "pdf" | "csv" | "docx" | "xlsx";
+  title: string;
+  folder: string;
+  path: string;
+  at: number;
+}
+
 export interface Session {
   id: number;
   title: string;

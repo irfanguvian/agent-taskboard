@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::App;
 use crate::core::{Fail, Outcome};
 use crate::herdr::{AgentState, HerdrPane};
-use crate::{stale, store};
+use crate::{files, stale, store};
 
 const MOST_IDS_PER_DELETE: usize = 500;
 const SESSION_TABLES: [&str; 4] = ["events", "claude_ids", "pages", "updates"];
@@ -268,6 +268,7 @@ impl App {
             }
             let outside =
                 stale::forget_outside_records(&transaction, &pages, &claude_ids, &lavish)?;
+            files::forget_files_of_closed_talks(&transaction)?;
             transaction.commit()?;
             self.forget_page_copies(&pages, &outside);
             Ok((saved_files, reminders_changed))

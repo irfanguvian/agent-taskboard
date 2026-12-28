@@ -1,4 +1,5 @@
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -206,6 +207,9 @@ pub fn router(app: App) -> Router {
         .route("/api/pages/{id}", get(page))
         .route("/api/pages/{id}/open", get(open_page))
         .route("/api/lavish/{key}", get(outside_page))
+        .route("/api/files/of", get(agent_files))
+        .route("/api/files/{id}", get(shown_file))
+        .route("/api/files/{id}/open", post(open_file))
         .route("/api/events", get(events))
         .route("/api/{*rest}", axum::routing::any(api_missing))
         .fallback(get(board_file))
@@ -814,7 +818,11 @@ struct HookBody {
 }
 
 async fn hook(State(app): State<App>, Json(body): Json<HookBody>) -> Reply {
-    aside(move || app.hook(&body.pane, &body.event, body.root.as_deref())).await
+    let body = Arc::new(body);
+    let (seen, turn) = (app.clone(), body.clone());
+    let reply = aside(move || app.hook(&body.pane, &body.event, body.root.as_deref())).await?;
+    tokio::task::spawn_blocking(move || seen.note_files(&turn.event));
+    Ok(reply)
 }
 
 async fn groups(State(app): State<App>) -> Reply {
@@ -901,6 +909,21 @@ struct KeepBody {
 
 async fn agent_pages(State(app): State<App>, Query(query): Query<AgentQuery>) -> Reply {
     aside(move || app.pages_of(query.session, query.pane.as_deref())).await
+}
+
+async fn agent_files(State(app): State<App>, Query(query): Query<AgentQuery>) -> Reply {
+    aside(move || app.files_of(query.session, query.pane.as_deref())).await
+}
+
+async fn shown_file(State(app): State<App>, Path(id): Path<i64>) -> Result<Response, Fail> {
+    let shown = tokio::task::spawn_blocking(move || app.shown_file(id))
+        .await
+        .map_err(|error| Fail::Internal(error.into()))??;
+    Ok((shown.headers, shown.bytes).into_response())
+}
+
+async fn open_file(State(app): State<App>, Path(id): Path<i64>) -> Reply {
+    aside(move || app.open_file(id)).await
 }
 
 async fn keep_page(State(app): State<App>, Json(body): Json<KeepBody>) -> Reply {

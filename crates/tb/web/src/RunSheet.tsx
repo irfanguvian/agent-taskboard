@@ -1,4 +1,5 @@
 import { ReactNode, useState } from "react";
+import AgentFiles from "./AgentFiles";
 import AgentPages from "./AgentPages";
 import AuditReport from "./AuditReport";
 import { BigLine } from "./Overview";
@@ -43,6 +44,7 @@ interface RunFrameProps {
   title: string;
   where: string;
   firstView: RunView;
+  files: ReactNode;
   overview: ReactNode;
   pages: ReactNode;
   terminal: ReactNode;
@@ -51,7 +53,7 @@ interface RunFrameProps {
   onClose: () => void;
 }
 
-function RunFrame({ testId, place, look, lastStepAt, title, where, firstView, overview, pages, terminal, failure, tools, onClose }: RunFrameProps) {
+function RunFrame({ testId, place, look, lastStepAt, title, where, firstView, files, overview, pages, terminal, failure, tools, onClose }: RunFrameProps) {
   const [shown, setShown] = useState({ place, view: firstView });
   if (shown.place !== place) setShown({ place, view: firstView });
   const { view } = shown;
@@ -80,6 +82,7 @@ function RunFrame({ testId, place, look, lastStepAt, title, where, firstView, ov
             </button>
           ))}
         </div>
+        {files}
         {tools}
         <button type="button" className="icon-btn" aria-label="Close" title="Close" onClick={onClose}>
           <Icon name="x" />
@@ -196,6 +199,7 @@ interface RunSheetProps {
   projects: Project[] | null;
   isInLine: boolean;
   firstView: RunView;
+  filesVersion: number;
   onMove: (sessionId: number, projectId: number) => Promise<Answer<StartedRun>>;
   onMoved: (session: Session) => void;
   onChanged: () => void;
@@ -203,7 +207,7 @@ interface RunSheetProps {
   onClose: () => void;
 }
 
-export default function RunSheet({ session, projects, isInLine, firstView, onMove, onMoved, onChanged, onToast, onClose }: RunSheetProps) {
+export default function RunSheet({ session, projects, isInLine, firstView, filesVersion, onMove, onMoved, onChanged, onToast, onClose }: RunSheetProps) {
   const [failure, setFailure] = useState<{ sessionId: number; text: string } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const isClosed = session.closed || session.phase === "done";
@@ -252,6 +256,7 @@ export default function RunSheet({ session, projects, isInLine, firstView, onMov
       title={session.title}
       where={getRunWhere(session)}
       firstView={firstView}
+      files={<AgentFiles key={session.id} query={`session=${session.id}`} filesVersion={filesVersion} />}
       overview={
         <RunOverview
           question={isNeedingYou(session) ? session.question : null}
@@ -300,11 +305,12 @@ export default function RunSheet({ session, projects, isInLine, firstView, onMov
 
 interface PaneSheetProps {
   pane: HerdrPane;
+  filesVersion: number;
   onChanged: () => void;
   onClose: () => void;
 }
 
-export function PaneSheet({ pane, onChanged, onClose }: PaneSheetProps) {
+export function PaneSheet({ pane, filesVersion, onChanged, onClose }: PaneSheetProps) {
   const [failure, setFailure] = useState<{ pane: string; text: string } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
 
@@ -329,6 +335,7 @@ export function PaneSheet({ pane, onChanged, onClose }: PaneSheetProps) {
       title={getPaneTitle(pane)}
       where={getPaneWhere(pane)}
       firstView={isPaneReady(pane) ? "overview" : "terminal"}
+      files={<AgentFiles key={pane.pane} query={`pane=${encodeURIComponent(pane.pane)}`} filesVersion={filesVersion} />}
       overview={
         <RunOverview
           question={pane.question}
