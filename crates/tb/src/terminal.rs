@@ -62,17 +62,16 @@ pub async fn bridge(socket: WebSocket, argv: Vec<String>) {
     let (output_sender, mut output_receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
     std::thread::spawn(move || {
         let mut buffer = [0u8; 8192];
+        let mut has_viewer = true;
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
-                Ok(length) => {
-                    if output_sender
+                Ok(length) if has_viewer => {
+                    has_viewer = output_sender
                         .blocking_send(buffer[..length].to_vec())
-                        .is_err()
-                    {
-                        break;
-                    }
+                        .is_ok();
                 }
+                Ok(_) => {}
             }
         }
     });
@@ -128,4 +127,43 @@ pub async fn bridge(socket: WebSocket, argv: Vec<String>) {
     })
     .await;
     drop(input_sender);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::Router;
+    use axum::extract::ws::WebSocketUpgrade;
+    use axum::routing::get;
+    use futures_util::StreamExt;
+
+    use super::bridge;
+
+    const WRITES_UNTIL_IT_LEAVES: &str = "trap 'exit 0' HUP; while :; do echo line; done";
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_closed_terminal_is_cleaned_up_while_its_program_still_writes() {
+        let (ended_sender, mut ended) = tokio::sync::mpsc::unbounded_channel();
+        let open = move |upgrade: WebSocketUpgrade| async move {
+            upgrade.on_upgrade(move |socket| async move {
+                let argv = ["sh", "-c", WRITES_UNTIL_IT_LEAVES].map(String::from);
+                bridge(socket, argv.to_vec()).await;
+                let _ = ended_sender.send(());
+            })
+        };
+        let listener = crate::server::bind(0).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = Router::new().route("/", get(open));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+            .await
+            .unwrap();
+        assert!(socket.next().await.unwrap().unwrap().into_data().len() > 1);
+        drop(socket);
+
+        let end = tokio::time::timeout(Duration::from_secs(5), ended.recv()).await;
+        assert_eq!(end, Ok(Some(())), "the terminal stays open after the close");
+    }
 }

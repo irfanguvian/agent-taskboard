@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub trait MemoryProbe: Send + Sync {
     fn free_percent(&self) -> u8;
@@ -49,6 +50,7 @@ impl ProcessTable for PsTable {
         if !output.status.success() {
             anyhow::bail!("ps failed");
         }
+        let share = compressed_share().unwrap_or(1.0);
         Ok(String::from_utf8_lossy(&output.stdout)
             .lines()
             .filter_map(|line| {
@@ -59,7 +61,8 @@ impl ProcessTable for PsTable {
                 Some(ProcessRow {
                     pid,
                     ppid,
-                    rss_kb: phys_footprint_kb(pid).unwrap_or(rss_kb),
+                    rss_kb: phys_footprint_kb(pid)
+                        .map_or(rss_kb, |footprint| held_kb(rss_kb, footprint, share)),
                     elapsed_secs: parse_elapsed(fields.next()?),
                     command: fields.collect::<Vec<_>>().join(" "),
                 })
@@ -149,21 +152,43 @@ impl WakeProbe for MacWake {
 
 pub struct MacMemory;
 
+const FREE_KEPT_FOR: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+struct FreeReading {
+    percent: u8,
+    at: Instant,
+}
+
+fn newest_reading(
+    fresh: Option<u8>,
+    before: Option<FreeReading>,
+    now: Instant,
+) -> Option<FreeReading> {
+    let is_young = |reading: &FreeReading| now.duration_since(reading.at) <= FREE_KEPT_FOR;
+    let fresh = fresh.map(|percent| FreeReading { percent, at: now });
+    fresh.or(before.filter(is_young))
+}
+
 impl MemoryProbe for MacMemory {
     fn free_percent(&self) -> u8 {
-        static TOTAL_BYTES: OnceLock<Option<u64>> = OnceLock::new();
-        let total_bytes = *TOTAL_BYTES.get_or_init(|| {
-            command_text("/usr/sbin/sysctl", &["-n", "hw.memsize"])
-                .and_then(|text| text.trim().parse::<u64>().ok())
-        });
-        let vm_stat = command_text("/usr/bin/vm_stat", &[]);
-        match (vm_stat, total_bytes) {
-            (Some(vm_stat), Some(total_bytes)) => {
-                free_percent_from_vm_stat(&vm_stat, total_bytes).unwrap_or(0)
-            }
-            _ => 0,
-        }
+        static LAST_GOOD: Mutex<Option<FreeReading>> = Mutex::new(None);
+        let fresh = read_free_percent();
+        let Ok(mut last_good) = LAST_GOOD.lock() else {
+            return fresh.unwrap_or(0);
+        };
+        *last_good = newest_reading(fresh, *last_good, Instant::now());
+        last_good.map_or(0, |reading| reading.percent)
     }
+}
+
+fn read_free_percent() -> Option<u8> {
+    static TOTAL_BYTES: OnceLock<u64> = OnceLock::new();
+    if TOTAL_BYTES.get().is_none() {
+        let total_bytes = command_text("/usr/sbin/sysctl", &["-n", "hw.memsize"])?;
+        let _ = TOTAL_BYTES.set(total_bytes.trim().parse().ok()?);
+    }
+    free_percent_from_vm_stat(&command_text("/usr/bin/vm_stat", &[])?, *TOTAL_BYTES.get()?)
 }
 
 fn command_text(program: &str, args: &[&str]) -> Option<String> {
@@ -221,6 +246,39 @@ pub fn phys_footprint_kb(pid: u32) -> Option<u64> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn phys_footprint_kb(_pid: u32) -> Option<u64> {
+    None
+}
+
+fn held_kb(resident_kb: u64, footprint_kb: u64, compressed_share: f64) -> u64 {
+    let in_ram = footprint_kb.min(resident_kb);
+    in_ram + ((footprint_kb - in_ram) as f64 * compressed_share) as u64
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn compressed_share() -> Option<f64> {
+    static HOST: OnceLock<libc::mach_port_t> = OnceLock::new();
+    let host = *HOST.get_or_init(|| unsafe { libc::mach_host_self() });
+    let mut found = std::mem::MaybeUninit::<libc::vm_statistics64>::zeroed();
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let status = unsafe {
+        libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            found.as_mut_ptr() as libc::host_info64_t,
+            &mut count,
+        )
+    };
+    if status != libc::KERN_SUCCESS {
+        return None;
+    }
+    let pages = unsafe { found.assume_init() };
+    let full_size = pages.total_uncompressed_pages_in_compressor;
+    (full_size > 0).then(|| (f64::from(pages.compressor_page_count) / full_size as f64).min(1.0))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn compressed_share() -> Option<f64> {
     None
 }
 
@@ -307,5 +365,76 @@ impl Notifier for MacNotifier {
         );
         run_and_reap("osascript", &["-e", &script]);
         run_and_reap("afplay", &["/System/Library/Sounds/Glass.aiff"]);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    const NO_MORE_FILES: &str = "TB_TEST_NO_MORE_FILES";
+
+    #[test]
+    fn compressed_memory_counts_at_the_size_it_takes_in_ram() {
+        assert_eq!(held_kb(750_000, 1_750_000, 0.25), 1_000_000);
+        assert_eq!(held_kb(300_000, 200_000, 0.25), 200_000);
+        assert_eq!(held_kb(750_000, 1_750_000, 1.0), 1_750_000);
+    }
+
+    #[test]
+    fn the_compressed_share_is_the_one_vm_stat_shows() {
+        let vm_stat = command_text("/usr/bin/vm_stat", &[]).unwrap();
+        let pages = |label: &str| -> f64 {
+            let line = vm_stat.lines().find(|line| line.starts_with(label));
+            let count = line.unwrap().rsplit(' ').next().unwrap();
+            count.trim_end_matches('.').parse().unwrap()
+        };
+        let stored = pages("Pages stored in compressor");
+        let Some(share) = compressed_share() else {
+            assert_eq!(stored, 0.0);
+            return;
+        };
+        let shown = pages("Pages occupied by compressor") / stored;
+        assert!((share - shown).abs() < 0.05, "{share}, vm_stat {shown}");
+    }
+
+    #[test]
+    fn a_kept_free_ram_value_is_gone_after_a_minute() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let percent = |reading: Option<FreeReading>| reading.map(|reading| reading.percent);
+        let first = newest_reading(Some(40), None, start);
+        let kept = newest_reading(None, first, after(60));
+        assert_eq!(percent(kept), Some(40));
+        assert_eq!(percent(newest_reading(None, kept, after(61))), None);
+        assert_eq!(percent(newest_reading(Some(7), kept, after(61))), Some(7));
+    }
+
+    #[test]
+    fn free_ram_keeps_its_last_value_when_no_file_can_be_opened() {
+        if std::env::var_os(NO_MORE_FILES).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("system::tests::free_ram_keeps_its_last_value_when_no_file_can_be_opened")
+                .env(NO_MORE_FILES, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(text.contains("1 passed"), "{text}");
+            return;
+        }
+        let before = MacMemory.free_percent();
+        assert_ne!(before, 0);
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+            limit.rlim_cur = 0;
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+        }
+        assert_eq!(command_text("/usr/bin/vm_stat", &[]), None);
+        assert_eq!(MacMemory.free_percent(), before);
     }
 }
