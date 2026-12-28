@@ -22,12 +22,15 @@
 | Open each session to find its result | Needs You and Ready to Read, on one page |
 | The Board shows only tickets | Every agent has one card, also the sessions you opened yourself. The card moves by itself |
 | A session opens in a small window with a text field | One large popup with only the terminal. The cursor is already in it |
+| Copy the path of a file an agent made, and paste it | The Files button lists them, one click opens each |
 | Plan and verdict pages pile up | After 7 days without use only the text stays, and `tb find` searches it |
 | Finished sessions keep their RAM | They sleep after 10 quiet minutes and use about 4 MB |
 | Free RAM on the screen can be old | It updates by itself every few seconds |
 | The model is fixed in the program | Pick model and effort on the board, or with `tb model` |
 | Check your prompts by hand after a model update | Prompt Audit reports per project and changes nothing before your yes |
 | One more browser tab | Its own full-screen window, with one shortcut (⌥Space) |
+
+Every change with its before, after and proof is in the [changelog](CHANGELOG.md).
 
 ## What you can do
 
@@ -94,6 +97,8 @@ Each agent has one card, in the column of its step. The card moves by itself.
 Click a run or a card. A large popup opens with only the terminal, and you can type at once. `Esc` closes it. After you typed or clicked in the terminal, `Esc` goes to Claude, and `Shift Esc` closes the popup.
 
 The second tab, Overview, is the short version: what the agent does or did, with links to its verdict, its plan and its latest page.
+
+**Files** lists the MD, PDF, CSV, DOCX and XLSX files the agent wrote or named in its answer, newest first. MD opens as a readable page and PDF in the browser. The other three open in their Mac app.
 
 You can also open the same session in [herdr](https://herdr.dev). It is one session everywhere, so you can start on the board and go on in your terminal.
 
